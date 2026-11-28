@@ -423,7 +423,71 @@ def def_plot(
             add_hw_legend(fig, axes[0], figheight)
         return fig
 
-    return plot_popsweep, plot_ratesweep, plot_ratesweep_panels
+    def plot_popsweep_panels(df, rate_exponents, pathlib_stem):
+        # One share-vs-population-size panel per mutation rate, laid out
+        # as columns sharing axes. Each population size contributes its
+        # grid point nearest to the target rate, if one lies within
+        # 0.05 decades (about half the coarsest grid spacing).
+        log_rate = np.log10(df["mutation rate"])
+        ncols = len(rate_exponents)
+        figheight = 2.2
+        with tp.teed(
+            plt.subplots,
+            nrows=1,
+            ncols=ncols,
+            sharex=True,
+            sharey=True,
+            squeeze=False,
+            figsize=(1.15 * ncols, figheight),
+            teeplot_outattrs={"a": "hw-outcome-popsweep-by-mutation-rate"},
+            teeplot_show=True,
+            teeplot_subdir=pathlib_stem,
+        ) as (fig, axes_grid):
+            axes = axes_grid.flatten()
+            sizes = sorted(df["population size"].unique())
+            for i, (ax, exponent) in enumerate(zip(axes, rate_exponents)):
+                distance = (log_rate - exponent).abs()
+                near = df[distance <= 0.05].assign(
+                    distance=distance[distance <= 0.05],
+                )
+                nearest = near.loc[
+                    near.groupby(["population size", "hw"], observed=True)[
+                        "distance"
+                    ].idxmin()
+                ]
+                draw_shares(
+                    ax,
+                    nearest,
+                    "population size",
+                    legend=(i == 0),
+                    marker="o",
+                )
+                ax.set_xticks(sizes)
+                ax.set_xticklabels(
+                    [str(int(np.log10(n))) for n in sizes],
+                )
+                ax.set_xlim(sizes[0] / 10**0.25, sizes[-1] * 10**0.25)
+                ax.set_xlabel("")
+                if i:
+                    ax.set_ylabel("")
+                label = f"{exponent:g}"
+                ax.set_title(f"$\\mu = 10^{{{label}}}$", fontsize="medium")
+            # Label the middle column only, rather than using supxlabel,
+            # which leaves a wide gap under the tick labels.
+            axes[ncols // 2].set_xlabel(
+                "Population Size, $\\log_{10}$ (1 / Threshold)",
+            )
+            sns.despine(fig=fig)
+            fig.tight_layout(w_pad=0.3)
+            add_hw_legend(fig, axes[0], figheight)
+        return fig
+
+    return (
+        plot_popsweep,
+        plot_popsweep_panels,
+        plot_ratesweep,
+        plot_ratesweep_panels,
+    )
 
 
 @app.cell(hide_code=True)
@@ -437,6 +501,30 @@ def delimit_popsweep(mo):
 @app.cell
 def render_popsweep(MID_MUTATION_RATE, pathlib, plot_popsweep, popsweep_df):
     plot_popsweep(popsweep_df, MID_MUTATION_RATE, pathlib.Path(__file__).stem)
+    return
+
+
+@app.cell(hide_code=True)
+def delimit_popsweep_panels(mo):
+    mo.md("""
+    ### Supplementary: Population-Size Sweep at Every Mutation Rate
+
+    One column per mutation rate, at half-decade steps from `1e-8` to
+    `1e-1`.
+    Each population size uses its grid point nearest to the column's
+    rate, if within 0.05 decades; population sizes whose sweep does
+    not reach that low a rate are omitted.
+    """)
+    return
+
+
+@app.cell
+def render_popsweep_panels(hw_df, np, pathlib, plot_popsweep_panels):
+    plot_popsweep_panels(
+        hw_df,
+        np.arange(-8, -0.75, 0.5),
+        pathlib.Path(__file__).stem,
+    )
     return
 
 
