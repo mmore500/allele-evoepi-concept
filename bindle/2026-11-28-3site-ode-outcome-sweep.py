@@ -14,8 +14,9 @@ def import_std():
 @app.cell
 def import_pkg():
     import marimo as mo
+    import matplotlib.colors as mcolors
+    import matplotlib.legend_handler as mlegend_handler
     import matplotlib.lines as mlines
-    import matplotlib.patches as mpatches
     import matplotlib.pyplot as plt
     import matplotlib.ticker as mticker
     import numpy as np
@@ -26,9 +27,10 @@ def import_pkg():
     from watermark import watermark
 
     return (
+        mcolors,
+        mlegend_handler,
         mlines,
         mo,
-        mpatches,
         mticker,
         np,
         pd,
@@ -42,8 +44,7 @@ def import_pkg():
 
 @app.cell(hide_code=True)
 def do_watermark(mo, watermark):
-    mo.md(
-        f"""
+    mo.md(f"""
     ```Text
     {watermark(
         current_date=True,
@@ -55,8 +56,7 @@ def do_watermark(mo, watermark):
         globals_=globals(),
     )}
     ```
-    """
-    )
+    """)
     return
 
 
@@ -218,73 +218,115 @@ def delimit_plot(mo):
     mo.md("""
     ## Renders
 
-    Colors reuse the four named colors from the ODE manuscript-figure
-    notebooks (`2026-09-26-figrender.py`, `2026-09-29-manuscript-figures.py`),
-    assigned here in Hamming-weight order, with the same compact
-    figure sizing, despined axes, and a single-row legend above the
-    axes with its title folded in as the first entry.
+    Line styles reuse the strain-dynamics rendering from the ODE
+    manuscript-figure notebooks (`2026-09-26-figrender.py`,
+    `2026-09-29-manuscript-figures.py`): the same four named colors and
+    dash patterns, mapped in order onto Hamming-weight classes (`hw2`
+    takes the dotted line with a thin solid underlay, `hw3` the dashed
+    line), `1.2` base linewidth, compact `4.6`-inch-wide figures,
+    despined axes, and a single-row legend above the axes with its
+    title folded in as the first entry.
     """)
     return
 
 
 @app.cell
-def def_plot(HW_ORDER, mlines, mpatches, mticker, np, plt, sns, tp):
-    # Same named colors as the ODE manuscript-figure notebooks, so the
-    # visual language reads consistently across notebooks.
+def def_plot(
+    HW_ORDER, mcolors, mlegend_handler, mlines, mticker, np, plt, sns, tp
+):
+    # Same named-color palette and dash patterns as the ODE
+    # manuscript-figure notebooks (2026-09-26-figrender.py,
+    # 2026-09-29-manuscript-figures.py), mapped in order onto hw classes
+    # in place of strains 02, 03, 12, 13.
     PALETTE = dict(
         zip(HW_ORDER, ["#373061", "#3cb371", "#1e90ff", "#ff8671"]),
     )
-    HATCHES = dict(zip(HW_ORDER, ["", "", "....", "////"]))
+    DASHES = dict(zip(HW_ORDER, ["", "", (0.8, 2.6), (4, 1.5)]))
+    DOTTED_RGB = mcolors.to_rgb(PALETTE["hw2"])
 
-    def add_hw_legend(fig, figheight):
+    def style_dotted_class(ax):
+        # Widen hw2's dotted line beyond the shared base linewidth so its
+        # sparser dots stay legible, and add a thin solid underlay so
+        # the trajectory still reads as continuous between dots.
+        for line in list(ax.lines):
+            if mcolors.to_rgb(line.get_color()) == DOTTED_RGB:
+                xdata, ydata = line.get_data()
+                ax.plot(
+                    xdata,
+                    ydata,
+                    color=line.get_color(),
+                    linewidth=0.6,
+                    zorder=line.get_zorder() - 0.1,
+                    solid_capstyle="round",
+                )
+                line.set_linewidth(2.8)
+
+    def add_hw_legend(fig, legend_ax, figheight):
         # Fold the "Class" title into the legend's single row as a
         # label-only dummy entry, rather than a separate title line.
-        handles = [
-            mpatches.Patch(
-                facecolor=PALETTE[hw],
-                edgecolor="white",
-                hatch=HATCHES[hw],
-                label=hw,
-            )
-            for hw in HW_ORDER
-        ]
+        legend = legend_ax.get_legend()
+        handles = legend.legend_handles
+        labels = [t.get_text() for t in legend.get_texts()]
+        legend.remove()
+        for i, (handle, label) in enumerate(zip(handles, labels)):
+            if label == "hw2":
+                # Denser dashes than the plotted line so the short
+                # legend key still reads clearly as dotted.
+                handle.set_linewidth(2.8)
+                handle.set_dashes([0.8, 1.2])
+                # Pair with a thin solid proxy so the key matches the
+                # plotted line's solid-underlay treatment.
+                solid_proxy = mlines.Line2D(
+                    [],
+                    [],
+                    color=handle.get_color(),
+                    linewidth=0.6,
+                    solid_capstyle="round",
+                )
+                handles[i] = (solid_proxy, handle)
         dummy = mlines.Line2D([], [], linestyle="none", label="Class")
         fig.legend(
             handles=[dummy, *handles],
-            labels=["Class", *HW_ORDER],
+            labels=["Class", *labels],
             loc="upper center",
             # Hold the legend a fixed physical distance above the axes,
             # regardless of figure height.
             bbox_to_anchor=(0.5, 1 + 0.23 / figheight),
-            ncol=len(HW_ORDER) + 1,
+            ncol=len(labels) + 1,
             frameon=False,
-            handlelength=1.4,
+            handlelength=1.8,
             handletextpad=0.6,
             columnspacing=1.2,
+            handler_map={tuple: mlegend_handler.HandlerTuple(ndivide=1)},
         )
 
-    def stack_shares(df, xcol):
-        pivot = (
-            df.pivot_table(
-                index=xcol,
-                columns="hw",
-                values="share",
-                observed=False,
-                aggfunc="mean",
-            )
-            .reindex(columns=HW_ORDER)
-            .fillna(0.0)
-            .sort_index()
+    def draw_shares(ax, df, xcol, legend, marker=None):
+        sns.lineplot(
+            data=df,
+            x=xcol,
+            y="share",
+            hue="hw",
+            hue_order=HW_ORDER,
+            style="hw",
+            style_order=HW_ORDER,
+            dashes=DASHES,
+            palette=PALETTE,
+            linewidth=1.2,
+            marker=marker,
+            markeredgecolor="none",
+            markersize=4,
+            legend=legend,
+            ax=ax,
         )
-        return pivot
-
-    def style_share_axis(ax):
-        ax.set_ylim(0, 1)
+        ax.set_xscale("log")
+        ax.xaxis.set_major_locator(mticker.LogLocator(base=10, numticks=12))
+        ax.xaxis.set_minor_locator(mticker.NullLocator())
+        ax.set_ylim(-0.05, 1.05)
         ax.set_yticks([0.0, 0.5, 1.0])
         ax.set_ylabel("Share of\nFinal Prevalence")
+        style_dotted_class(ax)
 
     def plot_popsweep(df, mutation_rate, pathlib_stem):
-        pivot = stack_shares(df, "population size")
         figheight = 2.2
         with tp.teed(
             plt.subplots,
@@ -296,53 +338,15 @@ def def_plot(HW_ORDER, mlines, mpatches, mticker, np, plt, sns, tp):
             teeplot_show=True,
             teeplot_subdir=pathlib_stem,
         ) as (fig, ax):
-            positions = np.arange(len(pivot))
-            bottom = np.zeros(len(pivot))
-            for hw in HW_ORDER:
-                ax.bar(
-                    positions,
-                    pivot[hw].to_numpy(),
-                    bottom=bottom,
-                    width=0.7,
-                    color=PALETTE[hw],
-                    edgecolor="white",
-                    hatch=HATCHES[hw],
-                    linewidth=0.6,
-                )
-                bottom += pivot[hw].to_numpy()
-            ax.set_xticks(positions)
-            ax.set_xticklabels(
-                [f"$10^{{{int(np.log10(n))}}}$" for n in pivot.index],
-            )
+            draw_shares(ax, df, "population size", legend=True, marker="o")
+            sizes = sorted(df["population size"].unique())
+            ax.set_xticks(sizes)
+            ax.set_xlim(sizes[0] / 10**0.25, sizes[-1] * 10**0.25)
             ax.set_xlabel("Population Size (1 / Threshold)")
-            style_share_axis(ax)
             sns.despine(fig=fig)
             fig.tight_layout()
-            add_hw_legend(fig, figheight)
+            add_hw_legend(fig, ax, figheight)
         return fig
-
-    def draw_ratesweep(ax, df, held_rate=None):
-        pivot = stack_shares(df, "mutation rate")
-        ax.stackplot(
-            pivot.index,
-            *[pivot[hw].to_numpy() for hw in HW_ORDER],
-            colors=[PALETTE[hw] for hw in HW_ORDER],
-            hatch=[HATCHES[hw] for hw in HW_ORDER],
-            edgecolor="white",
-            linewidth=0.3,
-        )
-        ax.set_xscale("log")
-        ax.set_xlim(pivot.index.min(), pivot.index.max())
-        ax.xaxis.set_major_locator(mticker.LogLocator(base=10, numticks=12))
-        ax.xaxis.set_minor_locator(mticker.NullLocator())
-        if held_rate is not None:
-            ax.axvline(
-                held_rate,
-                color="black",
-                linestyle=(0, (4, 1.5)),
-                linewidth=0.8,
-            )
-        style_share_axis(ax)
 
     def plot_ratesweep(df, population_size, held_rate, pathlib_stem):
         figheight = 2.2
@@ -356,15 +360,17 @@ def def_plot(HW_ORDER, mlines, mpatches, mticker, np, plt, sns, tp):
             teeplot_show=True,
             teeplot_subdir=pathlib_stem,
         ) as (fig, ax):
-            draw_ratesweep(ax, df, held_rate=held_rate)
+            draw_shares(ax, df, "mutation rate", legend=True)
+            ax.axvline(held_rate, color="0.6", linewidth=0.8, zorder=0)
+            ax.set_xlim(df["mutation rate"].min(), df["mutation rate"].max())
             ax.set_xlabel("Mutation Rate")
             sns.despine(fig=fig)
             fig.tight_layout()
-            add_hw_legend(fig, figheight)
+            add_hw_legend(fig, ax, figheight)
         return fig
 
     def plot_ratesweep_panels(df, held_rate, pathlib_stem):
-        # One stacked-share panel per population size, sharing axes.
+        # One share-vs-rate panel per population size, sharing axes.
         sizes = sorted(df["population size"].unique())
         nrows = len(sizes)
         figheight = 1.3 * nrows
@@ -381,14 +387,19 @@ def def_plot(HW_ORDER, mlines, mpatches, mticker, np, plt, sns, tp):
             teeplot_subdir=pathlib_stem,
         ) as (fig, axes_grid):
             axes = axes_grid.flatten()
-            for ax, size in zip(axes, sizes):
-                draw_ratesweep(
+            for i, (ax, size) in enumerate(zip(axes, sizes)):
+                draw_shares(
                     ax,
                     df[df["population size"] == size],
-                    held_rate=held_rate,
+                    "mutation rate",
+                    legend=(i == 0),
                 )
-                ax.set_xlim(df["mutation rate"].min(), df["mutation rate"].max())
+                ax.axvline(held_rate, color="0.6", linewidth=0.8, zorder=0)
+                ax.set_xlim(
+                    df["mutation rate"].min(), df["mutation rate"].max()
+                )
                 ax.set_ylabel("")
+                ax.set_xlabel("")
                 ax.text(
                     1.02,
                     0.5,
@@ -401,7 +412,7 @@ def def_plot(HW_ORDER, mlines, mpatches, mticker, np, plt, sns, tp):
             axes[-1].set_xlabel("Mutation Rate")
             sns.despine(fig=fig)
             fig.tight_layout(h_pad=0.4)
-            add_hw_legend(fig, figheight)
+            add_hw_legend(fig, axes[0], figheight)
         return fig
 
     return plot_popsweep, plot_ratesweep, plot_ratesweep_panels
@@ -426,7 +437,7 @@ def delimit_ratesweep(mo):
     mo.md("""
     ### Sweep Mutation Rate, Hold Population Size
 
-    Dashed line marks the mutation rate held constant in the
+    Gray vertical line marks the mutation rate held constant in the
     population-size sweep.
     """)
     return
@@ -459,7 +470,9 @@ def delimit_panels(mo):
 
 @app.cell
 def render_panels(MID_MUTATION_RATE, hw_df, pathlib, plot_ratesweep_panels):
-    plot_ratesweep_panels(hw_df, MID_MUTATION_RATE, pathlib.Path(__file__).stem)
+    plot_ratesweep_panels(
+        hw_df, MID_MUTATION_RATE, pathlib.Path(__file__).stem
+    )
     return
 
 
