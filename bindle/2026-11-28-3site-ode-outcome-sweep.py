@@ -337,7 +337,7 @@ def def_plot(
         ax.xaxis.set_minor_locator(mticker.NullLocator())
         ax.set_ylim(bottom=0)
         ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
-        ax.set_ylabel("Strain Class\nPrevalence")
+        ax.set_ylabel("Total\nPrevalence")
         style_dotted_class(ax)
 
     def plot_popsweep(df, mutation_rate, pathlib_stem):
@@ -425,7 +425,7 @@ def def_plot(
             # Shared y: set limits from all panels' data, not just the
             # first panel's autoscale.
             axes[0].set_ylim(0, 1.05 * df["prevalence"].max())
-            fig.supylabel("Strain Class Prevalence", fontsize="medium")
+            fig.supylabel("Total Prevalence", fontsize="medium")
             axes[-1].set_xlabel("Mutation Rate")
             sns.despine(fig=fig)
             fig.tight_layout(h_pad=0.4)
@@ -486,7 +486,7 @@ def def_plot(
             teeplot_subdir=pathlib_stem,
         ) as g:
             g.set_titles("{col_name}")
-            g.set_axis_labels("Population Size", "Strain Class\nPrevalence")
+            g.set_axis_labels("Population Size", "Total\nPrevalence")
             for ax in g.axes.flat:
                 ax.set_xscale("log")
                 ax.xaxis.set_minor_locator(mticker.NullLocator())
