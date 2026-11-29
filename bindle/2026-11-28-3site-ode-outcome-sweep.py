@@ -276,7 +276,7 @@ def def_plot(
                 line.set_linewidth(2.8)
 
     def add_hw_legend(fig, legend_ax, figheight, legend=None, relayout=False):
-        # Fold the "Strain" title into the legend's single row as a
+        # Fold the "Strain Class" title into the legend's single row as a
         # label-only dummy entry, rather than a separate title line.
         if legend is None:
             legend = legend_ax.get_legend()
@@ -302,10 +302,10 @@ def def_plot(
                     solid_capstyle="round",
                 )
                 handles[i] = (solid_proxy, handle)
-        dummy = mlines.Line2D([], [], linestyle="none", label="Strain")
+        dummy = mlines.Line2D([], [], linestyle="none", label="Strain Class")
         fig.legend(
             handles=[dummy, *handles],
-            labels=["Strain", *labels],
+            labels=["Strain Class", *labels],
             loc="upper center",
             # Hold the legend a fixed physical distance above the axes,
             # regardless of figure height.
@@ -346,7 +346,7 @@ def def_plot(
         ax.xaxis.set_minor_locator(mticker.NullLocator())
         ax.set_ylim(bottom=0)
         ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
-        ax.set_ylabel("Class\nPrevalence")
+        ax.set_ylabel("Strain Class\nPrevalence")
         style_dotted_class(ax)
 
     def plot_popsweep(df, mutation_rate, pathlib_stem):
@@ -434,7 +434,7 @@ def def_plot(
             # Shared y: set limits from all panels' data, not just the
             # first panel's autoscale.
             axes[0].set_ylim(0, 1.05 * df["prevalence"].max())
-            fig.supylabel("Class Prevalence", fontsize="medium")
+            fig.supylabel("Strain Class Prevalence", fontsize="medium")
             axes[-1].set_xlabel("Mutation Rate")
             sns.despine(fig=fig)
             fig.tight_layout(h_pad=0.4)
@@ -495,7 +495,7 @@ def def_plot(
             teeplot_subdir=pathlib_stem,
         ) as g:
             g.set_titles("{col_name}")
-            g.set_axis_labels("Population Size", "Class\nPrevalence")
+            g.set_axis_labels("Population Size", "Strain Class\nPrevalence")
             for ax in g.axes.flat:
                 ax.set_xscale("log")
                 ax.xaxis.set_minor_locator(mticker.NullLocator())
