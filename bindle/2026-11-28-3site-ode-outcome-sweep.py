@@ -276,7 +276,7 @@ def def_plot(
                 line.set_linewidth(2.8)
 
     def add_hw_legend(fig, legend_ax, figheight, legend=None, relayout=False):
-        # Fold the "Strain" title into the legend's single row as a
+        # Fold the "Strain Class" title into the legend's single row as a
         # label-only dummy entry, rather than a separate title line.
         if legend is None:
             legend = legend_ax.get_legend()
@@ -302,10 +302,10 @@ def def_plot(
                     solid_capstyle="round",
                 )
                 handles[i] = (solid_proxy, handle)
-        dummy = mlines.Line2D([], [], linestyle="none", label="Strain")
+        dummy = mlines.Line2D([], [], linestyle="none", label="Strain Class")
         fig.legend(
             handles=[dummy, *handles],
-            labels=["Strain", *labels],
+            labels=["Strain Class", *labels],
             loc="upper center",
             # Hold the legend a fixed physical distance above the axes,
             # regardless of figure height.
@@ -346,7 +346,7 @@ def def_plot(
         ax.xaxis.set_minor_locator(mticker.NullLocator())
         ax.set_ylim(bottom=0)
         ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
-        ax.set_ylabel("Class\nPrevalence")
+        ax.set_ylabel("Total\nPrevalence")
         style_dotted_class(ax)
 
     def plot_popsweep(df, mutation_rate, pathlib_stem):
@@ -371,7 +371,7 @@ def def_plot(
             add_hw_legend(fig, ax, figheight)
         return fig
 
-    def plot_ratesweep(df, population_size, held_rate, pathlib_stem):
+    def plot_ratesweep(df, population_size, pathlib_stem):
         figheight = 2.2
         with tp.teed(
             plt.subplots,
@@ -384,7 +384,6 @@ def def_plot(
             teeplot_subdir=pathlib_stem,
         ) as (fig, ax):
             draw_prevalence(ax, df, "mutation rate", legend=True)
-            ax.axvline(held_rate, color="0.6", linewidth=0.8, zorder=0)
             ax.set_xlim(df["mutation rate"].min(), df["mutation rate"].max())
             ax.set_xlabel("Mutation Rate")
             sns.despine(fig=fig)
@@ -392,7 +391,7 @@ def def_plot(
             add_hw_legend(fig, ax, figheight)
         return fig
 
-    def plot_ratesweep_panels(df, held_rate, pathlib_stem):
+    def plot_ratesweep_panels(df, pathlib_stem):
         # One prevalence-vs-rate panel per population size, sharing axes.
         sizes = sorted(df["population size"].unique())
         nrows = len(sizes)
@@ -417,7 +416,6 @@ def def_plot(
                     "mutation rate",
                     legend=(i == 0),
                 )
-                ax.axvline(held_rate, color="0.6", linewidth=0.8, zorder=0)
                 ax.set_xlim(
                     df["mutation rate"].min(), df["mutation rate"].max()
                 )
@@ -434,14 +432,14 @@ def def_plot(
             # Shared y: set limits from all panels' data, not just the
             # first panel's autoscale.
             axes[0].set_ylim(0, 1.05 * df["prevalence"].max())
-            fig.supylabel("Class Prevalence", fontsize="medium")
+            fig.supylabel("Total Prevalence", fontsize="medium")
             axes[-1].set_xlabel("Mutation Rate")
             sns.despine(fig=fig)
             fig.tight_layout(h_pad=0.4)
             add_hw_legend(fig, axes[0], figheight)
         return fig
 
-    def plot_popsweep_panels(df, rate_exponents, pathlib_stem, col_wrap=5):
+    def plot_popsweep_panels(df, rate_exponents, pathlib_stem, col_wrap=4):
         # One prevalence-vs-population-size panel per mutation rate,
         # wrapped into a grid sharing axes. Each population size
         # contributes its grid point nearest to the target rate, if one
@@ -495,7 +493,7 @@ def def_plot(
             teeplot_subdir=pathlib_stem,
         ) as g:
             g.set_titles("{col_name}")
-            g.set_axis_labels("Population Size", "Class\nPrevalence")
+            g.set_axis_labels("Population Size", "Total\nPrevalence")
             for ax in g.axes.flat:
                 ax.set_xscale("log")
                 ax.xaxis.set_minor_locator(mticker.NullLocator())
@@ -544,11 +542,12 @@ def delimit_popsweep_panels(mo):
     mo.md("""
     ### Supplementary: Population-Size Sweep at Every Mutation Rate
 
-    One panel per mutation rate, at half-decade steps from `1e-8` to
-    `1e-1`, wrapped into a grid five panels wide.
-    Each population size uses its grid point nearest to the column's
-    rate, if within 0.05 decades; population sizes whose sweep does
-    not reach that low a rate are omitted.
+    One panel per mutation rate, at half-decade steps from `1e-6` to
+    `1e-1`, wrapped into a grid four panels wide.
+    Lower rates are dropped: only the larger population sizes' sweeps
+    reach below `1e-6`.
+    Each population size uses its grid point nearest to the panel's
+    rate, if within 0.05 decades.
     """)
     return
 
@@ -557,7 +556,7 @@ def delimit_popsweep_panels(mo):
 def render_popsweep_panels(hw_df, np, pathlib, plot_popsweep_panels):
     plot_popsweep_panels(
         hw_df,
-        np.arange(-8, -0.75, 0.5),
+        np.arange(-6, -0.75, 0.5),
         pathlib.Path(__file__).stem,
     )
     return
@@ -567,16 +566,12 @@ def render_popsweep_panels(hw_df, np, pathlib, plot_popsweep_panels):
 def delimit_ratesweep(mo):
     mo.md("""
     ### Sweep Mutation Rate, Hold Population Size
-
-    Gray vertical line marks the mutation rate held constant in the
-    population-size sweep.
     """)
     return
 
 
 @app.cell
 def render_ratesweep(
-    MID_MUTATION_RATE,
     MID_POPULATION_SIZE,
     pathlib,
     plot_ratesweep,
@@ -585,7 +580,6 @@ def render_ratesweep(
     plot_ratesweep(
         ratesweep_df,
         MID_POPULATION_SIZE,
-        MID_MUTATION_RATE,
         pathlib.Path(__file__).stem,
     )
     return
@@ -600,10 +594,8 @@ def delimit_panels(mo):
 
 
 @app.cell
-def render_panels(MID_MUTATION_RATE, hw_df, pathlib, plot_ratesweep_panels):
-    plot_ratesweep_panels(
-        hw_df, MID_MUTATION_RATE, pathlib.Path(__file__).stem
-    )
+def render_panels(hw_df, pathlib, plot_ratesweep_panels):
+    plot_ratesweep_panels(hw_df, pathlib.Path(__file__).stem)
     return
 
 
