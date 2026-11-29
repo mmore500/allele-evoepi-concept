@@ -1,0 +1,603 @@
+import marimo
+
+__generated_with = "0.23.2"
+app = marimo.App(width="full")
+
+
+@app.cell
+def import_std():
+    import pathlib
+
+    return (pathlib,)
+
+
+@app.cell
+def import_pkg():
+    import marimo as mo
+    import matplotlib.colors as mcolors
+    import matplotlib.legend_handler as mlegend_handler
+    import matplotlib.lines as mlines
+    import matplotlib.pyplot as plt
+    import matplotlib.ticker as mticker
+    import numpy as np
+    import pandas as pd
+    import requests
+    import seaborn as sns
+    from teeplot import teeplot as tp
+    from watermark import watermark
+
+    return (
+        mcolors,
+        mlegend_handler,
+        mlines,
+        mo,
+        mticker,
+        np,
+        pd,
+        plt,
+        requests,
+        sns,
+        tp,
+        watermark,
+    )
+
+
+@app.cell(hide_code=True)
+def do_watermark(mo, watermark):
+    mo.md(f"""
+    ```Text
+    {watermark(
+        current_date=True,
+        iso8601=True,
+        machine=True,
+        updated=True,
+        python=True,
+        iversions=True,
+        globals_=globals(),
+    )}
+    ```
+    """)
+    return
+
+
+@app.cell(hide_code=True)
+def delimit_data(mo):
+    mo.md("""
+    ## Data
+
+    Final-state strain prevalences from the 3-site ODE model, swept
+    over mutation rate at four extinction thresholds.
+    Each threshold is `10^-n`, read here as an effective population
+    size of `1 / threshold = 10^n`.
+    Each OSF file holds one threshold: column `x` is the mutation rate
+    (80 log-spaced values, ending at `1e-1`) and `J***(final)` columns
+    give the final prevalence of each 3-site strain, plus `TotI(final)`.
+
+    | OSF | file | threshold | population size |
+    |---|---|---|---|
+    | https://osf.io/tcdwr | `3site-thresh-5-11-25-26.csv` | `1e-5` | `1e5` |
+    | https://osf.io/yn9wf | `3site-Thresh-6-11-26-26.csv` | `1e-6` | `1e6` |
+    | https://osf.io/4suqe | `3site-Thresh-5--11-25-26.Csv` | `1e-7` (see note) | `1e7` |
+    | https://osf.io/xh2jb | `3site-Threshold-8-11-26-26.Csv` | `1e-8` | `1e8` |
+
+    Note: the `4suqe` file name says threshold 5, but its contents
+    differ from `tcdwr` (threshold 5) and its onset of mutant takeover
+    (~`4e-7`) falls between thresholds 6 (~`7e-6`) and 8 (~`5e-8`),
+    roughly a decade from each.
+    It is treated here as threshold `1e-7`.
+
+    Strains are lumped by Hamming weight (number of mutated sites):
+    `hw0` = `000`; `hw1` = `001`, `010`, `100`; `hw2` = `011`, `101`,
+    `110`; `hw3` = `111`.
+    The outcome distribution is each class's summed final prevalence,
+    plotted unscaled (not normalized to total prevalence).
+    """)
+    return
+
+
+@app.cell
+def def_fetch(pathlib, pd, requests):
+    def fetch_osf(slug, sep=","):
+        cache_path = pathlib.Path("/tmp") / slug
+        url = f"https://osf.io/{slug}/download"
+        if not cache_path.exists():
+            print(f"downloading {url} -> {cache_path}")
+            resp = requests.get(url, allow_redirects=True, timeout=120)
+            resp.raise_for_status()
+            cache_path.write_bytes(resp.content)
+        else:
+            print(f"reusing cached {cache_path}")
+        print(f"size: {cache_path.stat().st_size} bytes")
+        df = pd.read_csv(cache_path, sep=sep)
+        # Strip "(final):<run>" suffixes, e.g., "J011(final):3" -> "J011".
+        df.columns = [col.split("(")[0] for col in df.columns]
+        return df
+
+    return (fetch_osf,)
+
+
+@app.cell
+def load_data(fetch_osf, pd):
+    THRESHOLD_SLUGS = {
+        5: "tcdwr",
+        6: "yn9wf",
+        7: "4suqe",
+        8: "xh2jb",
+    }
+    _dfs = []
+    for _n, _slug in THRESHOLD_SLUGS.items():
+        _df = fetch_osf(_slug)
+        _df["threshold exponent"] = _n
+        _df["population size"] = 10**_n
+        _df["osf"] = _slug
+        # Mutation rates are rounded to 8 decimals in the source files, so
+        # adjacent low rates can collide; index rows to keep them distinct.
+        _df["grid index"] = range(len(_df))
+        _dfs.append(_df)
+    wide_df = pd.concat(_dfs, ignore_index=True).rename(
+        columns={"x": "mutation rate"},
+    )
+    wide_df
+    return (wide_df,)
+
+
+@app.cell
+def lump_hw(np, pd, wide_df):
+    HW_ORDER = ["hw0", "hw1", "hw2", "hw3"]
+    _strain_cols = [col for col in wide_df.columns if col[:1] == "J"]
+    _id_cols = [
+        "threshold exponent",
+        "population size",
+        "osf",
+        "grid index",
+        "mutation rate",
+    ]
+    _long = wide_df.melt(
+        id_vars=_id_cols,
+        value_vars=_strain_cols,
+        var_name="strain",
+        value_name="prevalence",
+    )
+    _long["hw"] = "hw" + _long["strain"].str[1:].str.count("1").astype(str)
+    assert (_long.groupby(_id_cols).size() == len(_strain_cols)).all()
+    hw_df = (
+        _long.groupby([*_id_cols, "hw"], sort=False)["prevalence"]
+        .sum()
+        .reset_index()
+    )
+    # Normalize by the sum of lumped classes rather than TotI, which is
+    # rounded independently in the source files.
+    _total = hw_df.groupby(_id_cols, sort=False)["prevalence"].transform("sum")
+    hw_df["share"] = hw_df["prevalence"] / _total
+    hw_df["hw"] = pd.Categorical(hw_df["hw"], categories=HW_ORDER)
+    assert np.allclose(
+        hw_df.groupby(_id_cols, sort=False, observed=True)["share"].sum(),
+        1.0,
+    )
+    hw_df
+    return HW_ORDER, hw_df
+
+
+@app.cell(hide_code=True)
+def delimit_hold(mo):
+    mo.md("""
+    ## Held-Constant Conditions
+
+    - **Population-size sweep** holds mutation rate at the middle of the
+      range shared by all four thresholds (`1e-6` to `1e-1`), the
+      geometric midpoint `10^-3.5` ~ `3.2e-4`.
+      Because mutation-rate grids differ between files, each threshold
+      uses its own grid point nearest to that midpoint (in log space);
+      values actually used are listed below.
+    - **Mutation-rate sweep** holds population size at `1e6`
+      (threshold `1e-6`), a middle value of the four, matching the
+      `POP_SIZE=1,000,000` used in the ABM sweeps.
+    """)
+    return
+
+
+@app.cell
+def pick_held(hw_df, np):
+    MID_MUTATION_RATE = 10**-3.5
+    MID_POPULATION_SIZE = 10**6
+
+    _rates = hw_df[["threshold exponent", "mutation rate"]].drop_duplicates()
+    _rates["log distance"] = np.abs(
+        np.log10(_rates["mutation rate"]) - np.log10(MID_MUTATION_RATE),
+    )
+    held_rates = _rates.loc[
+        _rates.groupby("threshold exponent")["log distance"].idxmin()
+    ].reset_index(drop=True)
+
+    popsweep_df = hw_df.merge(
+        held_rates[["threshold exponent", "mutation rate"]],
+        on=["threshold exponent", "mutation rate"],
+    )
+    ratesweep_df = hw_df[hw_df["population size"] == MID_POPULATION_SIZE]
+    held_rates
+    return MID_MUTATION_RATE, MID_POPULATION_SIZE, popsweep_df, ratesweep_df
+
+
+@app.cell(hide_code=True)
+def delimit_plot(mo):
+    mo.md("""
+    ## Renders
+
+    Line styles reuse the strain-dynamics rendering from the ODE
+    manuscript-figure notebooks (`2026-09-26-figrender.py`,
+    `2026-09-29-manuscript-figures.py`): the same four named colors and
+    dash patterns, mapped in order onto Hamming-weight classes (`hw2`
+    takes the dotted line with a thin solid underlay, `hw3` the dashed
+    line), `1.2` base linewidth, compact `4.6`-inch-wide figures,
+    despined axes, and a single-row legend above the axes with its
+    title folded in as the first entry.
+    """)
+    return
+
+
+@app.cell
+def def_plot(
+    HW_ORDER, mcolors, mlegend_handler, mlines, mticker, np, pd, plt, sns, tp
+):
+    # Same named-color palette and dash patterns as the ODE
+    # manuscript-figure notebooks (2026-09-26-figrender.py,
+    # 2026-09-29-manuscript-figures.py), mapped in order onto hw classes
+    # in place of strains 02, 03, 12, 13.
+    PALETTE = dict(
+        zip(HW_ORDER, ["#373061", "#3cb371", "#1e90ff", "#ff8671"]),
+    )
+    DASHES = dict(zip(HW_ORDER, ["", "", (0.8, 2.6), (4, 1.5)]))
+    DOTTED_RGB = mcolors.to_rgb(PALETTE["hw2"])
+
+    def style_dotted_class(ax):
+        # Widen hw2's dotted line beyond the shared base linewidth so its
+        # sparser dots stay legible, and add a thin solid underlay so
+        # the trajectory still reads as continuous between dots.
+        for line in list(ax.lines):
+            if mcolors.to_rgb(line.get_color()) == DOTTED_RGB:
+                xdata, ydata = line.get_data()
+                ax.plot(
+                    xdata,
+                    ydata,
+                    color=line.get_color(),
+                    linewidth=0.6,
+                    zorder=line.get_zorder() - 0.1,
+                    solid_capstyle="round",
+                )
+                line.set_linewidth(2.8)
+
+    def add_hw_legend(fig, legend_ax, figheight, legend=None, relayout=False):
+        # Fold the "Strain Class" title into the legend's single row as a
+        # label-only dummy entry, rather than a separate title line.
+        if legend is None:
+            legend = legend_ax.get_legend()
+        handles = legend.legend_handles
+        labels = [t.get_text() for t in legend.get_texts()]
+        legend.remove()
+        if relayout:
+            # Reclaim space a FacetGrid reserved for its side legend.
+            fig.tight_layout()
+        for i, (handle, label) in enumerate(zip(handles, labels)):
+            if label == "hw2":
+                # Denser dashes than the plotted line so the short
+                # legend key still reads clearly as dotted.
+                handle.set_linewidth(2.8)
+                handle.set_dashes([0.8, 1.2])
+                # Pair with a thin solid proxy so the key matches the
+                # plotted line's solid-underlay treatment.
+                solid_proxy = mlines.Line2D(
+                    [],
+                    [],
+                    color=handle.get_color(),
+                    linewidth=0.6,
+                    solid_capstyle="round",
+                )
+                handles[i] = (solid_proxy, handle)
+        dummy = mlines.Line2D([], [], linestyle="none", label="Strain Class")
+        fig.legend(
+            handles=[dummy, *handles],
+            labels=["Strain Class", *labels],
+            loc="upper center",
+            # Hold the legend a fixed physical distance above the axes,
+            # regardless of figure height.
+            bbox_to_anchor=(0.5, 1 + 0.23 / figheight),
+            ncol=len(labels) + 1,
+            frameon=False,
+            handlelength=1.8,
+            handletextpad=0.6,
+            columnspacing=1.2,
+            handler_map={tuple: mlegend_handler.HandlerTuple(ndivide=1)},
+        )
+
+    def draw_prevalence(ax, df, xcol, legend, marker=None):
+        # Plot raw points rather than aggregating, since rounded mutation
+        # rates repeat at the low end of some grids.
+        df = df.sort_values([xcol, "grid index"], kind="stable")
+        sns.lineplot(
+            data=df,
+            x=xcol,
+            y="prevalence",
+            estimator=None,
+            sort=False,
+            hue="hw",
+            hue_order=HW_ORDER,
+            style="hw",
+            style_order=HW_ORDER,
+            dashes=DASHES,
+            palette=PALETTE,
+            linewidth=1.2,
+            marker=marker,
+            markeredgecolor="none",
+            markersize=4,
+            legend=legend,
+            ax=ax,
+        )
+        ax.set_xscale("log")
+        ax.xaxis.set_major_locator(mticker.LogLocator(base=10, numticks=12))
+        ax.xaxis.set_minor_locator(mticker.NullLocator())
+        ax.set_ylim(bottom=0)
+        ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
+        ax.set_ylabel("Total\nPrevalence")
+        style_dotted_class(ax)
+
+    def plot_popsweep(df, mutation_rate, pathlib_stem):
+        figheight = 2.2
+        with tp.teed(
+            plt.subplots,
+            figsize=(4.6, figheight),
+            teeplot_outattrs={
+                "a": "hw-outcome-popsweep",
+                "mutation-rate": f"{mutation_rate:.1e}",
+            },
+            teeplot_show=True,
+            teeplot_subdir=pathlib_stem,
+        ) as (fig, ax):
+            draw_prevalence(ax, df, "population size", legend=True, marker="o")
+            sizes = sorted(df["population size"].unique())
+            ax.set_xticks(sizes)
+            ax.set_xlim(sizes[0] / 10**0.25, sizes[-1] * 10**0.25)
+            ax.set_xlabel("Population Size (1 / Threshold)")
+            sns.despine(fig=fig)
+            fig.tight_layout()
+            add_hw_legend(fig, ax, figheight)
+        return fig
+
+    def plot_ratesweep(df, population_size, held_rate, pathlib_stem):
+        figheight = 2.2
+        with tp.teed(
+            plt.subplots,
+            figsize=(4.6, figheight),
+            teeplot_outattrs={
+                "a": "hw-outcome-ratesweep",
+                "population-size": f"1e{int(np.log10(population_size))}",
+            },
+            teeplot_show=True,
+            teeplot_subdir=pathlib_stem,
+        ) as (fig, ax):
+            draw_prevalence(ax, df, "mutation rate", legend=True)
+            ax.axvline(held_rate, color="0.6", linewidth=0.8, zorder=0)
+            ax.set_xlim(df["mutation rate"].min(), df["mutation rate"].max())
+            ax.set_xlabel("Mutation Rate")
+            sns.despine(fig=fig)
+            fig.tight_layout()
+            add_hw_legend(fig, ax, figheight)
+        return fig
+
+    def plot_ratesweep_panels(df, held_rate, pathlib_stem):
+        # One prevalence-vs-rate panel per population size, sharing axes.
+        sizes = sorted(df["population size"].unique())
+        nrows = len(sizes)
+        figheight = 1.3 * nrows
+        with tp.teed(
+            plt.subplots,
+            nrows=nrows,
+            ncols=1,
+            sharex=True,
+            sharey=True,
+            squeeze=False,
+            figsize=(4.6, figheight),
+            teeplot_outattrs={"a": "hw-outcome-ratesweep-by-popsize"},
+            teeplot_show=True,
+            teeplot_subdir=pathlib_stem,
+        ) as (fig, axes_grid):
+            axes = axes_grid.flatten()
+            for i, (ax, size) in enumerate(zip(axes, sizes)):
+                draw_prevalence(
+                    ax,
+                    df[df["population size"] == size],
+                    "mutation rate",
+                    legend=(i == 0),
+                )
+                ax.axvline(held_rate, color="0.6", linewidth=0.8, zorder=0)
+                ax.set_xlim(
+                    df["mutation rate"].min(), df["mutation rate"].max()
+                )
+                ax.set_ylabel("")
+                ax.set_xlabel("")
+                ax.text(
+                    1.02,
+                    0.5,
+                    f"N = $10^{{{int(np.log10(size))}}}$",
+                    transform=ax.transAxes,
+                    va="center",
+                    ha="left",
+                )
+            # Shared y: set limits from all panels' data, not just the
+            # first panel's autoscale.
+            axes[0].set_ylim(0, 1.05 * df["prevalence"].max())
+            fig.supylabel("Total Prevalence", fontsize="medium")
+            axes[-1].set_xlabel("Mutation Rate")
+            sns.despine(fig=fig)
+            fig.tight_layout(h_pad=0.4)
+            add_hw_legend(fig, axes[0], figheight)
+        return fig
+
+    def plot_popsweep_panels(df, rate_exponents, pathlib_stem, col_wrap=4):
+        # One prevalence-vs-population-size panel per mutation rate,
+        # wrapped into a grid sharing axes. Each population size
+        # contributes its grid point nearest to the target rate, if one
+        # lies within 0.05 decades (about half the coarsest grid spacing).
+        log_rate = np.log10(df["mutation rate"])
+        col_order = []
+        panel_dfs = []
+        for exponent in rate_exponents:
+            distance = (log_rate - exponent).abs()
+            near = df[distance <= 0.05].assign(
+                distance=distance[distance <= 0.05],
+            )
+            nearest = near.loc[
+                near.groupby(["population size", "hw"], observed=True)[
+                    "distance"
+                ].idxmin()
+            ]
+            label = f"$\\mu = 10^{{{exponent:g}}}$"
+            col_order.append(label)
+            panel_dfs.append(nearest.assign(panel=label))
+        panel_df = pd.concat(panel_dfs, ignore_index=True).sort_values(
+            ["panel", "population size"],
+        )
+        sizes = sorted(df["population size"].unique())
+
+        with tp.teed(
+            sns.relplot,
+            data=panel_df,
+            x="population size",
+            y="prevalence",
+            kind="line",
+            col="panel",
+            col_order=col_order,
+            col_wrap=col_wrap,
+            hue="hw",
+            hue_order=HW_ORDER,
+            style="hw",
+            style_order=HW_ORDER,
+            dashes=DASHES,
+            palette=PALETTE,
+            linewidth=1.2,
+            marker="o",
+            markeredgecolor="none",
+            markersize=4,
+            estimator=None,
+            height=1.5,
+            aspect=1.2,
+            facet_kws={"sharex": True, "sharey": True},
+            teeplot_outattrs={"a": "hw-outcome-popsweep-by-mutation-rate"},
+            teeplot_show=True,
+            teeplot_subdir=pathlib_stem,
+        ) as g:
+            g.set_titles("{col_name}")
+            g.set_axis_labels("Population Size", "Total\nPrevalence")
+            for ax in g.axes.flat:
+                ax.set_xscale("log")
+                ax.xaxis.set_minor_locator(mticker.NullLocator())
+                ax.set_xticks(sizes)
+                ax.set_xticklabels(
+                    [f"$10^{{{int(np.log10(n))}}}$" for n in sizes],
+                )
+                ax.set_xlim(sizes[0] / 10**0.25, sizes[-1] * 10**0.25)
+                ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
+                style_dotted_class(ax)
+            g.axes.flat[0].set_ylim(0, 1.05 * df["prevalence"].max())
+            sns.despine(fig=g.figure)
+            add_hw_legend(
+                g.figure,
+                None,
+                g.figure.get_figheight(),
+                legend=g.legend,
+                relayout=True,
+            )
+        return g
+
+    return (
+        plot_popsweep,
+        plot_popsweep_panels,
+        plot_ratesweep,
+        plot_ratesweep_panels,
+    )
+
+
+@app.cell(hide_code=True)
+def delimit_popsweep(mo):
+    mo.md("""
+    ### Sweep Population Size, Hold Mutation Rate
+    """)
+    return
+
+
+@app.cell
+def render_popsweep(MID_MUTATION_RATE, pathlib, plot_popsweep, popsweep_df):
+    plot_popsweep(popsweep_df, MID_MUTATION_RATE, pathlib.Path(__file__).stem)
+    return
+
+
+@app.cell(hide_code=True)
+def delimit_popsweep_panels(mo):
+    mo.md("""
+    ### Supplementary: Population-Size Sweep at Every Mutation Rate
+
+    One panel per mutation rate, at half-decade steps from `1e-6` to
+    `1e-1`, wrapped into a grid four panels wide.
+    Lower rates are dropped: only the larger population sizes' sweeps
+    reach below `1e-6`.
+    Each population size uses its grid point nearest to the panel's
+    rate, if within 0.05 decades.
+    """)
+    return
+
+
+@app.cell
+def render_popsweep_panels(hw_df, np, pathlib, plot_popsweep_panels):
+    plot_popsweep_panels(
+        hw_df,
+        np.arange(-6, -0.75, 0.5),
+        pathlib.Path(__file__).stem,
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def delimit_ratesweep(mo):
+    mo.md("""
+    ### Sweep Mutation Rate, Hold Population Size
+
+    Gray vertical line marks the mutation rate held constant in the
+    population-size sweep.
+    """)
+    return
+
+
+@app.cell
+def render_ratesweep(
+    MID_MUTATION_RATE,
+    MID_POPULATION_SIZE,
+    pathlib,
+    plot_ratesweep,
+    ratesweep_df,
+):
+    plot_ratesweep(
+        ratesweep_df,
+        MID_POPULATION_SIZE,
+        MID_MUTATION_RATE,
+        pathlib.Path(__file__).stem,
+    )
+    return
+
+
+@app.cell(hide_code=True)
+def delimit_panels(mo):
+    mo.md("""
+    ### Supplementary: Mutation-Rate Sweep at Every Population Size
+    """)
+    return
+
+
+@app.cell
+def render_panels(MID_MUTATION_RATE, hw_df, pathlib, plot_ratesweep_panels):
+    plot_ratesweep_panels(
+        hw_df, MID_MUTATION_RATE, pathlib.Path(__file__).stem
+    )
+    return
+
+
+if __name__ == "__main__":
+    app.run()
