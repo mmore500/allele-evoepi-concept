@@ -89,8 +89,8 @@ def delimit_data(mo):
     Strains are lumped by Hamming weight (number of mutated sites):
     `hw0` = `000`; `hw1` = `001`, `010`, `100`; `hw2` = `011`, `101`,
     `110`; `hw3` = `111`.
-    The outcome distribution is each class's share of total final
-    prevalence.
+    The outcome distribution is each class's summed final prevalence,
+    plotted unscaled (not normalized to total prevalence).
     """)
     return
 
@@ -130,6 +130,9 @@ def load_data(fetch_osf, pd):
         _df["threshold exponent"] = _n
         _df["population size"] = 10**_n
         _df["osf"] = _slug
+        # Mutation rates are rounded to 8 decimals in the source files, so
+        # adjacent low rates can collide; index rows to keep them distinct.
+        _df["grid index"] = range(len(_df))
         _dfs.append(_df)
     wide_df = pd.concat(_dfs, ignore_index=True).rename(
         columns={"x": "mutation rate"},
@@ -146,6 +149,7 @@ def lump_hw(np, pd, wide_df):
         "threshold exponent",
         "population size",
         "osf",
+        "grid index",
         "mutation rate",
     ]
     _long = wide_df.melt(
@@ -155,6 +159,7 @@ def lump_hw(np, pd, wide_df):
         value_name="prevalence",
     )
     _long["hw"] = "hw" + _long["strain"].str[1:].str.count("1").astype(str)
+    assert (_long.groupby(_id_cols).size() == len(_strain_cols)).all()
     hw_df = (
         _long.groupby([*_id_cols, "hw"], sort=False)["prevalence"]
         .sum()
@@ -238,6 +243,7 @@ def def_plot(
     mlines,
     mticker,
     np,
+    pd,
     plt,
     sns,
     tp,
@@ -269,13 +275,17 @@ def def_plot(
                 )
                 line.set_linewidth(2.8)
 
-    def add_hw_legend(fig, legend_ax, figheight):
+    def add_hw_legend(fig, legend_ax, figheight, legend=None, relayout=False):
         # Fold the "Class" title into the legend's single row as a
         # label-only dummy entry, rather than a separate title line.
-        legend = legend_ax.get_legend()
+        if legend is None:
+            legend = legend_ax.get_legend()
         handles = legend.legend_handles
         labels = [t.get_text() for t in legend.get_texts()]
         legend.remove()
+        if relayout:
+            # Reclaim space a FacetGrid reserved for its side legend.
+            fig.tight_layout()
         for i, (handle, label) in enumerate(zip(handles, labels)):
             if label == "hw2":
                 # Denser dashes than the plotted line so the short
@@ -308,11 +318,16 @@ def def_plot(
             handler_map={tuple: mlegend_handler.HandlerTuple(ndivide=1)},
         )
 
-    def draw_shares(ax, df, xcol, legend, marker=None):
+    def draw_prevalence(ax, df, xcol, legend, marker=None):
+        # Plot raw points rather than aggregating, since rounded mutation
+        # rates repeat at the low end of some grids.
+        df = df.sort_values([xcol, "grid index"], kind="stable")
         sns.lineplot(
             data=df,
             x=xcol,
-            y="share",
+            y="prevalence",
+            estimator=None,
+            sort=False,
             hue="hw",
             hue_order=HW_ORDER,
             style="hw",
@@ -329,9 +344,9 @@ def def_plot(
         ax.set_xscale("log")
         ax.xaxis.set_major_locator(mticker.LogLocator(base=10, numticks=12))
         ax.xaxis.set_minor_locator(mticker.NullLocator())
-        ax.set_ylim(-0.05, 1.05)
-        ax.set_yticks([0.0, 0.5, 1.0])
-        ax.set_ylabel("Share of\nFinal Prevalence")
+        ax.set_ylim(bottom=0)
+        ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
+        ax.set_ylabel("Class\nPrevalence")
         style_dotted_class(ax)
 
     def plot_popsweep(df, mutation_rate, pathlib_stem):
@@ -346,7 +361,7 @@ def def_plot(
             teeplot_show=True,
             teeplot_subdir=pathlib_stem,
         ) as (fig, ax):
-            draw_shares(ax, df, "population size", legend=True, marker="o")
+            draw_prevalence(ax, df, "population size", legend=True, marker="o")
             sizes = sorted(df["population size"].unique())
             ax.set_xticks(sizes)
             ax.set_xlim(sizes[0] / 10**0.25, sizes[-1] * 10**0.25)
@@ -368,7 +383,7 @@ def def_plot(
             teeplot_show=True,
             teeplot_subdir=pathlib_stem,
         ) as (fig, ax):
-            draw_shares(ax, df, "mutation rate", legend=True)
+            draw_prevalence(ax, df, "mutation rate", legend=True)
             ax.axvline(held_rate, color="0.6", linewidth=0.8, zorder=0)
             ax.set_xlim(df["mutation rate"].min(), df["mutation rate"].max())
             ax.set_xlabel("Mutation Rate")
@@ -378,7 +393,7 @@ def def_plot(
         return fig
 
     def plot_ratesweep_panels(df, held_rate, pathlib_stem):
-        # One share-vs-rate panel per population size, sharing axes.
+        # One prevalence-vs-rate panel per population size, sharing axes.
         sizes = sorted(df["population size"].unique())
         nrows = len(sizes)
         figheight = 1.3 * nrows
@@ -396,7 +411,7 @@ def def_plot(
         ) as (fig, axes_grid):
             axes = axes_grid.flatten()
             for i, (ax, size) in enumerate(zip(axes, sizes)):
-                draw_shares(
+                draw_prevalence(
                     ax,
                     df[df["population size"] == size],
                     "mutation rate",
@@ -416,71 +431,91 @@ def def_plot(
                     va="center",
                     ha="left",
                 )
-            fig.supylabel("Share of Final Prevalence", fontsize="medium")
+            # Shared y: set limits from all panels' data, not just the
+            # first panel's autoscale.
+            axes[0].set_ylim(0, 1.05 * df["prevalence"].max())
+            fig.supylabel("Class Prevalence", fontsize="medium")
             axes[-1].set_xlabel("Mutation Rate")
             sns.despine(fig=fig)
             fig.tight_layout(h_pad=0.4)
             add_hw_legend(fig, axes[0], figheight)
         return fig
 
-    def plot_popsweep_panels(df, rate_exponents, pathlib_stem):
-        # One share-vs-population-size panel per mutation rate, laid out
-        # as columns sharing axes. Each population size contributes its
-        # grid point nearest to the target rate, if one lies within
-        # 0.05 decades (about half the coarsest grid spacing).
+    def plot_popsweep_panels(df, rate_exponents, pathlib_stem, col_wrap=5):
+        # One prevalence-vs-population-size panel per mutation rate,
+        # wrapped into a grid sharing axes. Each population size
+        # contributes its grid point nearest to the target rate, if one
+        # lies within 0.05 decades (about half the coarsest grid spacing).
         log_rate = np.log10(df["mutation rate"])
-        ncols = len(rate_exponents)
-        figheight = 2.2
+        col_order = []
+        panel_dfs = []
+        for exponent in rate_exponents:
+            distance = (log_rate - exponent).abs()
+            near = df[distance <= 0.05].assign(
+                distance=distance[distance <= 0.05],
+            )
+            nearest = near.loc[
+                near.groupby(["population size", "hw"], observed=True)[
+                    "distance"
+                ].idxmin()
+            ]
+            label = f"$\\mu = 10^{{{exponent:g}}}$"
+            col_order.append(label)
+            panel_dfs.append(nearest.assign(panel=label))
+        panel_df = pd.concat(panel_dfs, ignore_index=True).sort_values(
+            ["panel", "population size"],
+        )
+        sizes = sorted(df["population size"].unique())
+
         with tp.teed(
-            plt.subplots,
-            nrows=1,
-            ncols=ncols,
-            sharex=True,
-            sharey=True,
-            squeeze=False,
-            figsize=(1.15 * ncols, figheight),
+            sns.relplot,
+            data=panel_df,
+            x="population size",
+            y="prevalence",
+            kind="line",
+            col="panel",
+            col_order=col_order,
+            col_wrap=col_wrap,
+            hue="hw",
+            hue_order=HW_ORDER,
+            style="hw",
+            style_order=HW_ORDER,
+            dashes=DASHES,
+            palette=PALETTE,
+            linewidth=1.2,
+            marker="o",
+            markeredgecolor="none",
+            markersize=4,
+            estimator=None,
+            height=1.5,
+            aspect=1.2,
+            facet_kws={"sharex": True, "sharey": True},
             teeplot_outattrs={"a": "hw-outcome-popsweep-by-mutation-rate"},
             teeplot_show=True,
             teeplot_subdir=pathlib_stem,
-        ) as (fig, axes_grid):
-            axes = axes_grid.flatten()
-            sizes = sorted(df["population size"].unique())
-            for i, (ax, exponent) in enumerate(zip(axes, rate_exponents)):
-                distance = (log_rate - exponent).abs()
-                near = df[distance <= 0.05].assign(
-                    distance=distance[distance <= 0.05],
-                )
-                nearest = near.loc[
-                    near.groupby(["population size", "hw"], observed=True)[
-                        "distance"
-                    ].idxmin()
-                ]
-                draw_shares(
-                    ax,
-                    nearest,
-                    "population size",
-                    legend=(i == 0),
-                    marker="o",
-                )
+        ) as g:
+            g.set_titles("{col_name}")
+            g.set_axis_labels("Population Size", "Class\nPrevalence")
+            for ax in g.axes.flat:
+                ax.set_xscale("log")
+                ax.xaxis.set_minor_locator(mticker.NullLocator())
                 ax.set_xticks(sizes)
                 ax.set_xticklabels(
-                    [str(int(np.log10(n))) for n in sizes],
+                    [f"$10^{{{int(np.log10(n))}}}$" for n in sizes],
                 )
                 ax.set_xlim(sizes[0] / 10**0.25, sizes[-1] * 10**0.25)
-                ax.set_xlabel("")
-                if i:
-                    ax.set_ylabel("")
-                label = f"{exponent:g}"
-                ax.set_title(f"$\\mu = 10^{{{label}}}$", fontsize="medium")
-            # Label the middle column only, rather than using supxlabel,
-            # which leaves a wide gap under the tick labels.
-            axes[ncols // 2].set_xlabel(
-                "Population Size, $\\log_{10}$ (1 / Threshold)",
+                ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
+                style_dotted_class(ax)
+            g.axes.flat[0].set_ylim(0, 1.05 * df["prevalence"].max())
+            sns.despine(fig=g.figure)
+            add_hw_legend(
+                g.figure,
+                None,
+                g.figure.get_figheight(),
+                legend=g.legend,
+                relayout=True,
             )
-            sns.despine(fig=fig)
-            fig.tight_layout(w_pad=0.3)
-            add_hw_legend(fig, axes[0], figheight)
-        return fig
+        return g
 
     return (
         plot_popsweep,
@@ -509,8 +544,8 @@ def delimit_popsweep_panels(mo):
     mo.md("""
     ### Supplementary: Population-Size Sweep at Every Mutation Rate
 
-    One column per mutation rate, at half-decade steps from `1e-8` to
-    `1e-1`.
+    One panel per mutation rate, at half-decade steps from `1e-8` to
+    `1e-1`, wrapped into a grid five panels wide.
     Each population size uses its grid point nearest to the column's
     rate, if within 0.05 decades; population sizes whose sweep does
     not reach that low a rate are omitted.
