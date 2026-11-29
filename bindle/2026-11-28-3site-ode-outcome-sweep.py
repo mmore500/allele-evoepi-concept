@@ -371,7 +371,7 @@ def def_plot(
             add_hw_legend(fig, ax, figheight)
         return fig
 
-    def plot_ratesweep(df, population_size, held_rate, pathlib_stem):
+    def plot_ratesweep(df, population_size, pathlib_stem):
         figheight = 2.2
         with tp.teed(
             plt.subplots,
@@ -384,7 +384,6 @@ def def_plot(
             teeplot_subdir=pathlib_stem,
         ) as (fig, ax):
             draw_prevalence(ax, df, "mutation rate", legend=True)
-            ax.axvline(held_rate, color="0.6", linewidth=0.8, zorder=0)
             ax.set_xlim(df["mutation rate"].min(), df["mutation rate"].max())
             ax.set_xlabel("Mutation Rate")
             sns.despine(fig=fig)
@@ -392,7 +391,7 @@ def def_plot(
             add_hw_legend(fig, ax, figheight)
         return fig
 
-    def plot_ratesweep_panels(df, held_rate, pathlib_stem):
+    def plot_ratesweep_panels(df, pathlib_stem):
         # One prevalence-vs-rate panel per population size, sharing axes.
         sizes = sorted(df["population size"].unique())
         nrows = len(sizes)
@@ -417,7 +416,6 @@ def def_plot(
                     "mutation rate",
                     legend=(i == 0),
                 )
-                ax.axvline(held_rate, color="0.6", linewidth=0.8, zorder=0)
                 ax.set_xlim(
                     df["mutation rate"].min(), df["mutation rate"].max()
                 )
@@ -568,16 +566,12 @@ def render_popsweep_panels(hw_df, np, pathlib, plot_popsweep_panels):
 def delimit_ratesweep(mo):
     mo.md("""
     ### Sweep Mutation Rate, Hold Population Size
-
-    Gray vertical line marks the mutation rate held constant in the
-    population-size sweep.
     """)
     return
 
 
 @app.cell
 def render_ratesweep(
-    MID_MUTATION_RATE,
     MID_POPULATION_SIZE,
     pathlib,
     plot_ratesweep,
@@ -586,7 +580,6 @@ def render_ratesweep(
     plot_ratesweep(
         ratesweep_df,
         MID_POPULATION_SIZE,
-        MID_MUTATION_RATE,
         pathlib.Path(__file__).stem,
     )
     return
@@ -601,10 +594,8 @@ def delimit_panels(mo):
 
 
 @app.cell
-def render_panels(MID_MUTATION_RATE, hw_df, pathlib, plot_ratesweep_panels):
-    plot_ratesweep_panels(
-        hw_df, MID_MUTATION_RATE, pathlib.Path(__file__).stem
-    )
+def render_panels(hw_df, pathlib, plot_ratesweep_panels):
+    plot_ratesweep_panels(hw_df, pathlib.Path(__file__).stem)
     return
 
 
