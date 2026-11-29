@@ -267,7 +267,7 @@ def def_plot(
                 line.set_linewidth(2.8)
 
     def add_hw_legend(fig, legend_ax, figheight, legend=None, relayout=False):
-        # Fold the "Class" title into the legend's single row as a
+        # Fold the "Strain" title into the legend's single row as a
         # label-only dummy entry, rather than a separate title line.
         if legend is None:
             legend = legend_ax.get_legend()
@@ -293,10 +293,10 @@ def def_plot(
                     solid_capstyle="round",
                 )
                 handles[i] = (solid_proxy, handle)
-        dummy = mlines.Line2D([], [], linestyle="none", label="Class")
+        dummy = mlines.Line2D([], [], linestyle="none", label="Strain")
         fig.legend(
             handles=[dummy, *handles],
-            labels=["Class", *labels],
+            labels=["Strain", *labels],
             loc="upper center",
             # Hold the legend a fixed physical distance above the axes,
             # regardless of figure height.
