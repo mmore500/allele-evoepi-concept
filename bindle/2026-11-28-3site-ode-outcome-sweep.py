@@ -441,7 +441,7 @@ def def_plot(
             add_hw_legend(fig, axes[0], figheight)
         return fig
 
-    def plot_popsweep_panels(df, rate_exponents, pathlib_stem, col_wrap=5):
+    def plot_popsweep_panels(df, rate_exponents, pathlib_stem, col_wrap=4):
         # One prevalence-vs-population-size panel per mutation rate,
         # wrapped into a grid sharing axes. Each population size
         # contributes its grid point nearest to the target rate, if one
@@ -544,11 +544,12 @@ def delimit_popsweep_panels(mo):
     mo.md("""
     ### Supplementary: Population-Size Sweep at Every Mutation Rate
 
-    One panel per mutation rate, at half-decade steps from `1e-8` to
-    `1e-1`, wrapped into a grid five panels wide.
-    Each population size uses its grid point nearest to the column's
-    rate, if within 0.05 decades; population sizes whose sweep does
-    not reach that low a rate are omitted.
+    One panel per mutation rate, at half-decade steps from `1e-6` to
+    `1e-1`, wrapped into a grid four panels wide.
+    Lower rates are dropped: only the larger population sizes' sweeps
+    reach below `1e-6`.
+    Each population size uses its grid point nearest to the panel's
+    rate, if within 0.05 decades.
     """)
     return
 
@@ -557,7 +558,7 @@ def delimit_popsweep_panels(mo):
 def render_popsweep_panels(hw_df, np, pathlib, plot_popsweep_panels):
     plot_popsweep_panels(
         hw_df,
-        np.arange(-8, -0.75, 0.5),
+        np.arange(-6, -0.75, 0.5),
         pathlib.Path(__file__).stem,
     )
     return
