@@ -66,24 +66,35 @@ def delimit_data(mo):
     ## Data
 
     Final-state strain prevalences from the 3-site ODE model, swept
-    over mutation rate at four extinction thresholds.
-    Each threshold is `10^-n`, read here as an effective population
-    size of `1 / threshold = 10^n`.
+    over mutation rate at six extinction thresholds.
+    Each threshold is read here as an effective population size of
+    `1 / threshold`.
     Each OSF file holds one threshold: column `x` is the mutation rate
     (80 log-spaced values, ending at `1e-1`) and `J***(final)` columns
-    give the final prevalence of each 3-site strain, plus `TotI(final)`.
+    give the final prevalence of each 3-site strain (some files also
+    carry `TotI(final)`, which is not used).
 
     | OSF | file | threshold | population size |
     |---|---|---|---|
     | https://osf.io/tcdwr | `3site-thresh-5-11-25-26.csv` | `1e-5` | `1e5` |
+    | https://osf.io/rmwh7 | `3Site-Thresh-000005.csv` | `5e-6` | `2e5` |
     | https://osf.io/yn9wf | `3site-Thresh-6-11-26-26.csv` | `1e-6` | `1e6` |
+    | https://osf.io/en685 | `3Site-Thresh=0000005.csv` | `5e-7` | `2e6` |
     | https://osf.io/4suqe | `3site-Thresh-5--11-25-26.Csv` | `1e-7` (see note) | `1e7` |
     | https://osf.io/xh2jb | `3site-Threshold-8-11-26-26.Csv` | `1e-8` | `1e8` |
 
+    The `rmwh7` and `en685` file names give the threshold as a decimal
+    with the leading point dropped (`000005` = `0.000005`,
+    `0000005` = `0.0000005`).
+    Consistent with that reading, the mutation rate at which the founder
+    strain `000` loses its majority roughly halves relative to the
+    whole-decade threshold above each (`3.3e-5` -> `1.5e-5`,
+    `3.3e-6` -> `1.6e-6`).
+
     Note: the `4suqe` file name says threshold 5, but its contents
-    differ from `tcdwr` (threshold 5) and its onset of mutant takeover
-    (~`4e-7`) falls between thresholds 6 (~`7e-6`) and 8 (~`5e-8`),
-    roughly a decade from each.
+    differ from `tcdwr` (threshold 5), and that same founder-loss rate
+    (~`3.4e-7`) sits about a decade below threshold 6's (~`3.3e-6`)
+    and a decade above threshold 8's (~`3.0e-8`).
     It is treated here as threshold `1e-7`.
 
     Strains are lumped by Hamming weight (number of mutated sites):
@@ -119,16 +130,18 @@ def def_fetch(pathlib, pd, requests):
 @app.cell
 def load_data(fetch_osf, pd):
     THRESHOLD_SLUGS = {
-        5: "tcdwr",
-        6: "yn9wf",
-        7: "4suqe",
-        8: "xh2jb",
+        1e-5: "tcdwr",
+        5e-6: "rmwh7",
+        1e-6: "yn9wf",
+        5e-7: "en685",
+        1e-7: "4suqe",
+        1e-8: "xh2jb",
     }
     _dfs = []
-    for _n, _slug in THRESHOLD_SLUGS.items():
+    for _threshold, _slug in THRESHOLD_SLUGS.items():
         _df = fetch_osf(_slug)
-        _df["threshold exponent"] = _n
-        _df["population size"] = 10**_n
+        _df["threshold"] = _threshold
+        _df["population size"] = round(1 / _threshold)
         _df["osf"] = _slug
         # Mutation rates are rounded to 8 decimals in the source files, so
         # adjacent low rates can collide; index rows to keep them distinct.
@@ -146,7 +159,7 @@ def lump_hw(np, pd, wide_df):
     HW_ORDER = ["hw0", "hw1", "hw2", "hw3"]
     _strain_cols = [col for col in wide_df.columns if col[:1] == "J"]
     _id_cols = [
-        "threshold exponent",
+        "threshold",
         "population size",
         "osf",
         "grid index",
@@ -183,14 +196,15 @@ def delimit_hold(mo):
     mo.md("""
     ## Held-Constant Conditions
 
-    - **Population-size sweep** holds mutation rate at the middle of the
-      range shared by all four thresholds (`1e-6` to `1e-1`), the
-      geometric midpoint `10^-3.5` ~ `3.2e-4`.
+    - **Population-size sweep** holds mutation rate at `10^-3.5` ~
+      `3.2e-4`, the geometric midpoint of `1e-6` to `1e-1` (the range
+      shared by all whole-decade thresholds, and inside every file's
+      sweep).
       Because mutation-rate grids differ between files, each threshold
       uses its own grid point nearest to that midpoint (in log space);
       values actually used are listed below.
     - **Mutation-rate sweep** holds population size at `1e6`
-      (threshold `1e-6`), a middle value of the four, matching the
+      (threshold `1e-6`), a middle value of the six, matching the
       `POP_SIZE=1,000,000` used in the ABM sweeps.
     """)
     return
@@ -201,17 +215,17 @@ def pick_held(hw_df, np):
     MID_MUTATION_RATE = 10**-3.5
     MID_POPULATION_SIZE = 10**6
 
-    _rates = hw_df[["threshold exponent", "mutation rate"]].drop_duplicates()
+    _rates = hw_df[["threshold", "mutation rate"]].drop_duplicates()
     _rates["log distance"] = np.abs(
         np.log10(_rates["mutation rate"]) - np.log10(MID_MUTATION_RATE),
     )
     held_rates = _rates.loc[
-        _rates.groupby("threshold exponent")["log distance"].idxmin()
+        _rates.groupby("threshold")["log distance"].idxmin()
     ].reset_index(drop=True)
 
     popsweep_df = hw_df.merge(
-        held_rates[["threshold exponent", "mutation rate"]],
-        on=["threshold exponent", "mutation rate"],
+        held_rates[["threshold", "mutation rate"]],
+        on=["threshold", "mutation rate"],
     )
     ratesweep_df = hw_df[hw_df["population size"] == MID_POPULATION_SIZE]
     held_rates
@@ -309,6 +323,24 @@ def def_plot(
             handler_map={tuple: mlegend_handler.HandlerTuple(ndivide=1)},
         )
 
+    def format_population(n):
+        # Render a population size as 10^{e}, or m x 10^{e} off-decade.
+        exponent = int(np.floor(np.log10(n)))
+        mantissa = round(n / 10**exponent)
+        if mantissa == 1:
+            return f"$10^{{{exponent}}}$"
+        return f"${mantissa} \\times 10^{{{exponent}}}$"
+
+    def set_population_axis(ax, sizes):
+        # Log x with ticks labeled 10^{e} at whole decades only, so
+        # off-decade sizes (e.g., 2 x 10^5) show as markers between ticks.
+        lo, hi = np.log10(sizes.min()), np.log10(sizes.max())
+        decades = 10.0 ** np.arange(np.ceil(lo), np.floor(hi) + 1)
+        ax.xaxis.set_minor_locator(mticker.NullLocator())
+        ax.set_xticks(decades)
+        ax.set_xticklabels([format_population(d) for d in decades])
+        ax.set_xlim(10 ** (lo - 0.25), 10 ** (hi + 0.25))
+
     def draw_prevalence(ax, df, xcol, legend, marker=None):
         # Plot raw points rather than aggregating, since rounded mutation
         # rates repeat at the low end of some grids.
@@ -353,9 +385,7 @@ def def_plot(
             teeplot_subdir=pathlib_stem,
         ) as (fig, ax):
             draw_prevalence(ax, df, "population size", legend=True, marker="o")
-            sizes = sorted(df["population size"].unique())
-            ax.set_xticks(sizes)
-            ax.set_xlim(sizes[0] / 10**0.25, sizes[-1] * 10**0.25)
+            set_population_axis(ax, df["population size"])
             ax.set_xlabel("Population Size (1 / Threshold)")
             sns.despine(fig=fig)
             fig.tight_layout()
@@ -415,7 +445,7 @@ def def_plot(
                 ax.text(
                     1.02,
                     0.5,
-                    f"N = $10^{{{int(np.log10(size))}}}$",
+                    f"N = {format_population(size)}",
                     transform=ax.transAxes,
                     va="center",
                     ha="left",
@@ -454,8 +484,6 @@ def def_plot(
         panel_df = pd.concat(panel_dfs, ignore_index=True).sort_values(
             ["panel", "population size"],
         )
-        sizes = sorted(df["population size"].unique())
-
         with tp.teed(
             sns.relplot,
             data=panel_df,
@@ -487,12 +515,7 @@ def def_plot(
             g.set_axis_labels("Population Size", "Total\nPrevalence")
             for ax in g.axes.flat:
                 ax.set_xscale("log")
-                ax.xaxis.set_minor_locator(mticker.NullLocator())
-                ax.set_xticks(sizes)
-                ax.set_xticklabels(
-                    [f"$10^{{{int(np.log10(n))}}}$" for n in sizes],
-                )
-                ax.set_xlim(sizes[0] / 10**0.25, sizes[-1] * 10**0.25)
+                set_population_axis(ax, df["population size"])
                 ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
                 style_dotted_class(ax)
             g.axes.flat[0].set_ylim(0, 1.05 * df["prevalence"].max())
@@ -537,6 +560,8 @@ def delimit_popsweep_panels(mo):
     `1e-1`, wrapped into a grid four panels wide.
     Lower rates are dropped: only the larger population sizes' sweeps
     reach below `1e-6`.
+    Population size `2e5` (threshold `5e-6`) was swept only from
+    `5e-6` up, so it is absent from the `1e-6` and `10^-5.5` panels.
     Each population size uses its grid point nearest to the panel's
     rate, if within 0.05 decades.
     """)
