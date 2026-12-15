@@ -721,7 +721,9 @@ def delimit_stack(mo):
     stacked areas of each strain's final prevalence, so the stack's top
     is total prevalence.
     Strains within a Hamming-weight class share that class's hue in
-    different shades, darkest to lightest in strain-name order.
+    different shades, and complementary strains (e.g., `001` and `110`)
+    take the same shade: `001`/`110` darkest, `010`/`101` mid,
+    `100`/`011` lightest.
     """)
     return
 
@@ -741,11 +743,20 @@ def def_stackplot(
     tp,
     wide_df,
 ):
-    _strain_cols = sorted(
-        (col for col in wide_df.columns if col[:1] == "J"),
-        key=lambda col: (col[1:].count("1"), col),
+    def complement(strain):
+        return strain.translate(str.maketrans("01", "10"))
+
+    def canonical(strain):
+        # The lower-weight member of a strain's complement pair (000 for
+        # 000/111, 001 for 001/110, ...), so complements sort and shade
+        # alike: 001 & 110 darkest, 010 & 101 mid, 100 & 011 lightest.
+        n_ones = strain.count("1")
+        return strain if 2 * n_ones <= len(strain) else complement(strain)
+
+    STRAIN_ORDER = sorted(
+        (col[1:] for col in wide_df.columns if col[:1] == "J"),
+        key=lambda st: (st.count("1"), canonical(st)),
     )
-    STRAIN_ORDER = [col[1:] for col in _strain_cols]
 
     def shades(color, n):
         # n shades of color, from darkened to lightened, by mixing
