@@ -724,6 +724,9 @@ def delimit_stack(mo):
     different shades, and complementary strains (e.g., `001` and `110`)
     take the same shade: `001`/`110` darkest, `010`/`101` mid,
     `100`/`011` lightest.
+    Each grid point is drawn as a flat step reaching halfway (on the log
+    scale) to its neighbors, so strain boundaries are vertical rather than
+    diagonals interpolated between points.
     """)
     return
 
@@ -787,9 +790,21 @@ def def_stackplot(
             teeplot_show=True,
             teeplot_subdir=pathlib_stem,
         ) as (fig, ax):
+            # Draw each grid point as a flat step spanning to the
+            # log-midpoints of its neighbors, so boundaries between
+            # strains are vertical instead of interpolated diagonals.
+            x = df[xcol].to_numpy()
+            logx = np.log10(x)
+            edges = 10 ** np.concatenate(
+                [[logx[0]], (logx[:-1] + logx[1:]) / 2, [logx[-1]]]
+            )
+            step_x = np.column_stack([edges[:-1], edges[1:]]).ravel()
             ax.stackplot(
-                df[xcol].to_numpy(),
-                *[df[f"J{st}"].to_numpy() for st in STRAIN_ORDER],
+                step_x,
+                *[
+                    np.repeat(df[f"J{st}"].to_numpy(), 2)
+                    for st in STRAIN_ORDER
+                ],
                 colors=[STRAIN_COLORS[st] for st in STRAIN_ORDER],
                 edgecolor="white",
                 linewidth=0.3,
