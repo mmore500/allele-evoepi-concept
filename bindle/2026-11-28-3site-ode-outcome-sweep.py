@@ -765,7 +765,7 @@ def def_stackplot(
         if n == 1:
             return [tuple(rgb)]
         out = []
-        for t in np.linspace(-0.35, 0.45, n):
+        for t in np.linspace(-0.18, 0.22, n):
             target = np.zeros(3) if t < 0 else np.ones(3)
             out.append(tuple(rgb + abs(t) * (target - rgb)))
         return out
