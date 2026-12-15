@@ -717,7 +717,8 @@ def delimit_stack(mo):
     ## Per-Strain Stackplots
 
     The two single sweeps above (mutation rate at population size
-    `1e6`; population size at mutation rate `1e-5`), redrawn as
+    `1e6`; population size at mutation rate `1e-5`), plus the
+    mutation-rate sweep at population size `1e5`, redrawn as
     stacked areas of each strain's final prevalence, so the stack's top
     is total prevalence.
     Strains within a Hamming-weight class share that class's hue in
@@ -864,6 +865,23 @@ def render_stack_ratesweep(
         {
             "a": "strain-stack-ratesweep",
             "population-size": f"1e{int(np.log10(MID_POPULATION_SIZE))}",
+        },
+        pathlib.Path(__file__).stem,
+    )
+    return
+
+
+@app.cell
+def render_stack_ratesweep_small(np, pathlib, plot_strain_stack, wide_df):
+    # Same mutation-rate stackplot at the smallest population size.
+    _size = 10**5
+    plot_strain_stack(
+        wide_df[wide_df["population size"] == _size],
+        "mutation rate",
+        "Mutation Rate",
+        {
+            "a": "strain-stack-ratesweep",
+            "population-size": f"1e{int(np.log10(_size))}",
         },
         pathlib.Path(__file__).stem,
     )
