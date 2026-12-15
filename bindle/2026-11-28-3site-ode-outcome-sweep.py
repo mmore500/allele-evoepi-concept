@@ -228,6 +228,8 @@ def delimit_hold(mo):
       Because mutation-rate grids differ between files, each threshold
       uses its own grid point nearest to that midpoint (in log space);
       values actually used are listed below.
+      A second population-size sweep holds mutation rate at `1e-5`,
+      inside every file's sweep, the same way.
     - **Mutation-rate sweep** holds population size at `1e6`
       (threshold `1e-6`), matching the
       `POP_SIZE=1,000,000` used in the ABM sweeps.
@@ -238,23 +240,36 @@ def delimit_hold(mo):
 @app.cell
 def pick_held(hw_df, np):
     MID_MUTATION_RATE = 10**-3.5
+    LOW_MUTATION_RATE = 10**-5
     MID_POPULATION_SIZE = 10**6
 
-    _rates = hw_df[["threshold", "mutation rate"]].drop_duplicates()
-    _rates["log distance"] = np.abs(
-        np.log10(_rates["mutation rate"]) - np.log10(MID_MUTATION_RATE),
-    )
-    held_rates = _rates.loc[
-        _rates.groupby("threshold")["log distance"].idxmin()
-    ].reset_index(drop=True)
+    def hold_mutation_rate(rate):
+        # Each threshold's grid point nearest (in log space) to rate.
+        rates = hw_df[["threshold", "mutation rate"]].drop_duplicates()
+        rates["log distance"] = np.abs(
+            np.log10(rates["mutation rate"]) - np.log10(rate),
+        )
+        held = rates.loc[
+            rates.groupby("threshold")["log distance"].idxmin()
+        ].reset_index(drop=True)
+        sweep = hw_df.merge(
+            held[["threshold", "mutation rate"]],
+            on=["threshold", "mutation rate"],
+        )
+        return held, sweep
 
-    popsweep_df = hw_df.merge(
-        held_rates[["threshold", "mutation rate"]],
-        on=["threshold", "mutation rate"],
-    )
+    held_rates, popsweep_df = hold_mutation_rate(MID_MUTATION_RATE)
+    held_low_rates, popsweep_low_df = hold_mutation_rate(LOW_MUTATION_RATE)
     ratesweep_df = hw_df[hw_df["population size"] == MID_POPULATION_SIZE]
-    held_rates
-    return MID_MUTATION_RATE, MID_POPULATION_SIZE, popsweep_df, ratesweep_df
+    held_rates, held_low_rates
+    return (
+        LOW_MUTATION_RATE,
+        MID_MUTATION_RATE,
+        MID_POPULATION_SIZE,
+        popsweep_df,
+        popsweep_low_df,
+        ratesweep_df,
+    )
 
 
 @app.cell(hide_code=True)
@@ -591,6 +606,27 @@ def delimit_popsweep(mo):
 @app.cell
 def render_popsweep(MID_MUTATION_RATE, pathlib, plot_popsweep, popsweep_df):
     plot_popsweep(popsweep_df, MID_MUTATION_RATE, pathlib.Path(__file__).stem)
+    return
+
+
+@app.cell(hide_code=True)
+def delimit_popsweep_low(mo):
+    mo.md("""
+    Same sweep, holding mutation rate at `1e-5` instead.
+    """)
+    return
+
+
+@app.cell
+def render_popsweep_low(
+    LOW_MUTATION_RATE,
+    pathlib,
+    plot_popsweep,
+    popsweep_low_df,
+):
+    plot_popsweep(
+        popsweep_low_df, LOW_MUTATION_RATE, pathlib.Path(__file__).stem
+    )
     return
 
 
