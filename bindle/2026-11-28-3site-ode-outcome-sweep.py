@@ -17,7 +17,6 @@ def import_pkg():
     import matplotlib.colors as mcolors
     import matplotlib.legend_handler as mlegend_handler
     import matplotlib.lines as mlines
-    import matplotlib.patches as mpatches
     import matplotlib.pyplot as plt
     import matplotlib.ticker as mticker
     import numpy as np
@@ -32,7 +31,6 @@ def import_pkg():
         mlegend_handler,
         mlines,
         mo,
-        mpatches,
         mticker,
         np,
         pd,
@@ -94,13 +92,11 @@ def delimit_data(mo):
     to `0` and to repeated values, so the exact grid is rebuilt from the
     start rate above (checked to round back to the file's values).
 
-    Site count is taken from the strain column names (`J` plus one
-    digit per site), not from file names, which can be wrong.
-    All ten files have the eight 3-site strains `J000`-`J111`, so the
-    `5Site-Thresh-*` files are 3-site runs despite their names; the
-    notebook asserts this on load.
+    The `5Site-Thresh-*` files, despite their names, carry the same
+    eight 3-site strain columns.
     Their founder-only equilibrium prevalence (`0.031314`) differs
-    slightly from the `3site` files' (`0.031307`).
+    slightly from the `3site` files' (`0.031307`), so they may come from
+    a slightly different model configuration.
 
     The `rmwh7` and `en685` file names give the threshold as a decimal
     with the leading point dropped (`000005` = `0.000005`,
@@ -172,16 +168,6 @@ def load_data(fetch_osf, np, pd):
         _grid = np.logspace(_start, -1, len(_df))
         assert np.array_equal(np.round(_grid, 8), _df["x"].to_numpy()), _slug
         _df["x"] = _grid
-        # Site count comes from strain column names (J + one digit per
-        # site), not from file names, which can be wrong.
-        _strains = [col for col in _df.columns if col[:1] == "J"]
-        _site_counts = {len(col) - 1 for col in _strains}
-        assert len(_site_counts) == 1, (_slug, _site_counts)
-        _n_sites = _site_counts.pop()
-        assert len(_strains) == 2**_n_sites, (_slug, len(_strains))
-        # This notebook lumps 3-site strains; a 5-site file needs hw0-hw5.
-        assert _n_sites == 3, f"{_slug} has {_n_sites}-site strains"
-        _df["sites"] = _n_sites
         _df["threshold"] = _threshold
         _df["population size"] = round(1 / _threshold)
         _df["osf"] = _slug
@@ -243,8 +229,6 @@ def delimit_hold(mo):
       Because mutation-rate grids differ between files, each threshold
       uses its own grid point nearest to that midpoint (in log space);
       values actually used are listed below.
-      A second population-size sweep holds mutation rate at `1e-5`,
-      inside every file's sweep, the same way.
     - **Mutation-rate sweep** holds population size at `1e6`
       (threshold `1e-6`), matching the
       `POP_SIZE=1,000,000` used in the ABM sweeps.
@@ -255,36 +239,23 @@ def delimit_hold(mo):
 @app.cell
 def pick_held(hw_df, np):
     MID_MUTATION_RATE = 10**-3.5
-    LOW_MUTATION_RATE = 10**-5
     MID_POPULATION_SIZE = 10**6
 
-    def hold_mutation_rate(rate):
-        # Each threshold's grid point nearest (in log space) to rate.
-        rates = hw_df[["threshold", "mutation rate"]].drop_duplicates()
-        rates["log distance"] = np.abs(
-            np.log10(rates["mutation rate"]) - np.log10(rate),
-        )
-        held = rates.loc[
-            rates.groupby("threshold")["log distance"].idxmin()
-        ].reset_index(drop=True)
-        sweep = hw_df.merge(
-            held[["threshold", "mutation rate"]],
-            on=["threshold", "mutation rate"],
-        )
-        return held, sweep
-
-    held_rates, popsweep_df = hold_mutation_rate(MID_MUTATION_RATE)
-    held_low_rates, popsweep_low_df = hold_mutation_rate(LOW_MUTATION_RATE)
-    ratesweep_df = hw_df[hw_df["population size"] == MID_POPULATION_SIZE]
-    held_rates, held_low_rates
-    return (
-        LOW_MUTATION_RATE,
-        MID_MUTATION_RATE,
-        MID_POPULATION_SIZE,
-        popsweep_df,
-        popsweep_low_df,
-        ratesweep_df,
+    _rates = hw_df[["threshold", "mutation rate"]].drop_duplicates()
+    _rates["log distance"] = np.abs(
+        np.log10(_rates["mutation rate"]) - np.log10(MID_MUTATION_RATE),
     )
+    held_rates = _rates.loc[
+        _rates.groupby("threshold")["log distance"].idxmin()
+    ].reset_index(drop=True)
+
+    popsweep_df = hw_df.merge(
+        held_rates[["threshold", "mutation rate"]],
+        on=["threshold", "mutation rate"],
+    )
+    ratesweep_df = hw_df[hw_df["population size"] == MID_POPULATION_SIZE]
+    held_rates
+    return MID_MUTATION_RATE, MID_POPULATION_SIZE, popsweep_df, ratesweep_df
 
 
 @app.cell(hide_code=True)
@@ -603,7 +574,6 @@ def def_plot(
         return g
 
     return (
-        PALETTE,
         plot_popsweep,
         plot_popsweep_panels,
         plot_ratesweep,
@@ -622,27 +592,6 @@ def delimit_popsweep(mo):
 @app.cell
 def render_popsweep(MID_MUTATION_RATE, pathlib, plot_popsweep, popsweep_df):
     plot_popsweep(popsweep_df, MID_MUTATION_RATE, pathlib.Path(__file__).stem)
-    return
-
-
-@app.cell(hide_code=True)
-def delimit_popsweep_low(mo):
-    mo.md("""
-    Same sweep, holding mutation rate at `1e-5` instead.
-    """)
-    return
-
-
-@app.cell
-def render_popsweep_low(
-    LOW_MUTATION_RATE,
-    pathlib,
-    plot_popsweep,
-    popsweep_low_df,
-):
-    plot_popsweep(
-        popsweep_low_df, LOW_MUTATION_RATE, pathlib.Path(__file__).stem
-    )
     return
 
 
@@ -708,159 +657,6 @@ def delimit_panels(mo):
 @app.cell
 def render_panels(hw_df, pathlib, plot_ratesweep_panels):
     plot_ratesweep_panels(hw_df, pathlib.Path(__file__).stem)
-    return
-
-
-@app.cell(hide_code=True)
-def delimit_stack(mo):
-    mo.md("""
-    ## Per-Strain Stackplots
-
-    The two single sweeps above (mutation rate at population size
-    `1e6`; population size at mutation rate `1e-5`), redrawn as
-    stacked areas of each strain's final prevalence, so the stack's top
-    is total prevalence.
-    Strains within a Hamming-weight class share that class's hue in
-    different shades, darkest to lightest in strain-name order.
-    """)
-    return
-
-
-@app.cell
-def def_stackplot(
-    HW_ORDER,
-    MID_POPULATION_SIZE,
-    PALETTE,
-    mcolors,
-    mpatches,
-    mticker,
-    np,
-    plt,
-    popsweep_low_df,
-    sns,
-    tp,
-    wide_df,
-):
-    _strain_cols = sorted(
-        (col for col in wide_df.columns if col[:1] == "J"),
-        key=lambda col: (col[1:].count("1"), col),
-    )
-    STRAIN_ORDER = [col[1:] for col in _strain_cols]
-
-    def shades(color, n):
-        # n shades of color, from darkened to lightened, by mixing
-        # toward black or white.
-        rgb = np.array(mcolors.to_rgb(color))
-        if n == 1:
-            return [tuple(rgb)]
-        out = []
-        for t in np.linspace(-0.35, 0.45, n):
-            target = np.zeros(3) if t < 0 else np.ones(3)
-            out.append(tuple(rgb + abs(t) * (target - rgb)))
-        return out
-
-    STRAIN_COLORS = {}
-    for _hw in HW_ORDER:
-        _members = [st for st in STRAIN_ORDER if f"hw{st.count('1')}" == _hw]
-        STRAIN_COLORS.update(
-            zip(_members, shades(PALETTE[_hw], len(_members)))
-        )
-
-    def plot_strain_stack(df, xcol, xlabel, outattrs, pathlib_stem):
-        df = df.sort_values([xcol, "grid index"], kind="stable")
-        figheight = 2.2
-        with tp.teed(
-            plt.subplots,
-            figsize=(4.6, figheight),
-            teeplot_outattrs=outattrs,
-            teeplot_show=True,
-            teeplot_subdir=pathlib_stem,
-        ) as (fig, ax):
-            ax.stackplot(
-                df[xcol].to_numpy(),
-                *[df[f"J{st}"].to_numpy() for st in STRAIN_ORDER],
-                colors=[STRAIN_COLORS[st] for st in STRAIN_ORDER],
-                edgecolor="white",
-                linewidth=0.3,
-            )
-            ax.set_xscale("log")
-            ax.xaxis.set_minor_locator(mticker.NullLocator())
-            ax.set_xlim(df[xcol].min(), df[xcol].max())
-            ax.set_ylim(bottom=0)
-            ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
-            ax.set_xlabel(xlabel)
-            ax.set_ylabel("Total\nPrevalence")
-            sns.despine(fig=fig)
-            fig.tight_layout()
-            handles = [
-                mpatches.Patch(
-                    facecolor=STRAIN_COLORS[st],
-                    edgecolor="white",
-                    label=f"{st} (hw{st.count('1')})",
-                )
-                for st in STRAIN_ORDER
-            ]
-            fig.legend(
-                handles=handles,
-                title="Strain",
-                loc="center left",
-                bbox_to_anchor=(1.0, 0.5),
-                frameon=False,
-                handlelength=1.4,
-                handletextpad=0.6,
-            )
-        return fig
-
-    # Strain-level rows for the two held conditions.
-    stack_ratesweep_df = wide_df[
-        wide_df["population size"] == MID_POPULATION_SIZE
-    ]
-    stack_popsweep_df = wide_df.merge(
-        popsweep_low_df[["threshold", "mutation rate"]].drop_duplicates(),
-        on=["threshold", "mutation rate"],
-    )
-    assert stack_popsweep_df["threshold"].is_unique
-    return plot_strain_stack, stack_popsweep_df, stack_ratesweep_df
-
-
-@app.cell
-def render_stack_ratesweep(
-    MID_POPULATION_SIZE,
-    np,
-    pathlib,
-    plot_strain_stack,
-    stack_ratesweep_df,
-):
-    plot_strain_stack(
-        stack_ratesweep_df,
-        "mutation rate",
-        "Mutation Rate",
-        {
-            "a": "strain-stack-ratesweep",
-            "population-size": f"1e{int(np.log10(MID_POPULATION_SIZE))}",
-        },
-        pathlib.Path(__file__).stem,
-    )
-    return
-
-
-@app.cell
-def render_stack_popsweep(
-    LOW_MUTATION_RATE,
-    pathlib,
-    plot_strain_stack,
-    stack_popsweep_df,
-):
-    _fig = plot_strain_stack(
-        stack_popsweep_df,
-        "population size",
-        "Population Size (1 / Threshold)",
-        {
-            "a": "strain-stack-popsweep",
-            "mutation-rate": f"{LOW_MUTATION_RATE:.1e}",
-        },
-        pathlib.Path(__file__).stem,
-    )
     return
 
 
