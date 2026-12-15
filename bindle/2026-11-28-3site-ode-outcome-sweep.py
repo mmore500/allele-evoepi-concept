@@ -92,8 +92,11 @@ def delimit_data(mo):
     to `0` and to repeated values, so the exact grid is rebuilt from the
     start rate above (checked to round back to the file's values).
 
-    The `5Site-Thresh-*` files are 3-site runs despite their names
-    (confirmed by the data's author), with the same eight strain columns.
+    Site count is taken from the strain column names (`J` plus one
+    digit per site), not from file names, which can be wrong.
+    All ten files have the eight 3-site strains `J000`-`J111`, so the
+    `5Site-Thresh-*` files are 3-site runs despite their names; the
+    notebook asserts this on load.
     Their founder-only equilibrium prevalence (`0.031314`) differs
     slightly from the `3site` files' (`0.031307`).
 
@@ -167,6 +170,16 @@ def load_data(fetch_osf, np, pd):
         _grid = np.logspace(_start, -1, len(_df))
         assert np.array_equal(np.round(_grid, 8), _df["x"].to_numpy()), _slug
         _df["x"] = _grid
+        # Site count comes from strain column names (J + one digit per
+        # site), not from file names, which can be wrong.
+        _strains = [col for col in _df.columns if col[:1] == "J"]
+        _site_counts = {len(col) - 1 for col in _strains}
+        assert len(_site_counts) == 1, (_slug, _site_counts)
+        _n_sites = _site_counts.pop()
+        assert len(_strains) == 2**_n_sites, (_slug, len(_strains))
+        # This notebook lumps 3-site strains; a 5-site file needs hw0-hw5.
+        assert _n_sites == 3, f"{_slug} has {_n_sites}-site strains"
+        _df["sites"] = _n_sites
         _df["threshold"] = _threshold
         _df["population size"] = round(1 / _threshold)
         _df["osf"] = _slug
