@@ -604,10 +604,12 @@ def def_plot(
 
     return (
         PALETTE,
+        format_population,
         plot_popsweep,
         plot_popsweep_panels,
         plot_ratesweep,
         plot_ratesweep_panels,
+        set_population_axis,
     )
 
 
@@ -716,11 +718,12 @@ def delimit_stack(mo):
     mo.md("""
     ## Per-Strain Stackplots
 
-    The two single sweeps above (mutation rate at population size
-    `1e6`; population size at mutation rate `1e-5`), plus the
-    mutation-rate sweep at population size `1e5`, redrawn as
-    stacked areas of each strain's final prevalence, so the stack's top
-    is total prevalence.
+    Every line plot above, redrawn as stacked areas of each strain's
+    final prevalence, so the stack's top is total prevalence: both
+    population-size sweeps (mutation rate `10^-3.5` and `1e-5`), the
+    population-size trellis, the mutation-rate sweep at population size
+    `1e6` (plus `1e5`), and the mutation-rate sweep at every population
+    size.
     Strains within a Hamming-weight class share that class's hue in
     different shades, and complementary strains (e.g., `001` and `110`)
     take the same shade: `001`/`110` darkest, `010`/`101` mid,
@@ -737,12 +740,15 @@ def def_stackplot(
     HW_ORDER,
     MID_POPULATION_SIZE,
     PALETTE,
+    format_population,
     mcolors,
     mpatches,
     mticker,
     np,
     plt,
+    popsweep_df,
     popsweep_low_df,
+    set_population_axis,
     sns,
     tp,
     wide_df,
@@ -781,8 +787,53 @@ def def_stackplot(
             zip(_members, shades(PALETTE[_hw], len(_members)))
         )
 
-    def plot_strain_stack(df, xcol, xlabel, outattrs, pathlib_stem):
+    def draw_strain_stack(ax, df, xcol):
+        # Draw each grid point as a flat step spanning to the
+        # log-midpoints of its neighbors, so boundaries between strains
+        # are vertical instead of interpolated diagonals.
         df = df.sort_values([xcol, "grid index"], kind="stable")
+        logx = np.log10(df[xcol].to_numpy())
+        edges = 10 ** np.concatenate(
+            [[logx[0]], (logx[:-1] + logx[1:]) / 2, [logx[-1]]]
+        )
+        step_x = np.column_stack([edges[:-1], edges[1:]]).ravel()
+        ax.stackplot(
+            step_x,
+            *[np.repeat(df[f"J{st}"].to_numpy(), 2) for st in STRAIN_ORDER],
+            colors=[STRAIN_COLORS[st] for st in STRAIN_ORDER],
+            edgecolor="white",
+            linewidth=0.3,
+        )
+        ax.set_xscale("log")
+        ax.xaxis.set_minor_locator(mticker.NullLocator())
+        ax.set_xlim(edges[0], edges[-1])
+        ax.set_ylim(bottom=0)
+        ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
+
+    def stack_top(df):
+        # Largest total prevalence, for shared y limits across panels.
+        return df[[f"J{st}" for st in STRAIN_ORDER]].sum(axis=1).max()
+
+    def add_strain_legend(fig, x=1.0):
+        handles = [
+            mpatches.Patch(
+                facecolor=STRAIN_COLORS[st],
+                edgecolor="white",
+                label=f"{st} (hw{st.count('1')})",
+            )
+            for st in STRAIN_ORDER
+        ]
+        fig.legend(
+            handles=handles,
+            title="Strain",
+            loc="center left",
+            bbox_to_anchor=(x, 0.5),
+            frameon=False,
+            handlelength=1.4,
+            handletextpad=0.6,
+        )
+
+    def plot_strain_stack(df, xcol, xlabel, outattrs, pathlib_stem):
         figheight = 2.2
         with tp.teed(
             plt.subplots,
@@ -791,63 +842,189 @@ def def_stackplot(
             teeplot_show=True,
             teeplot_subdir=pathlib_stem,
         ) as (fig, ax):
-            # Draw each grid point as a flat step spanning to the
-            # log-midpoints of its neighbors, so boundaries between
-            # strains are vertical instead of interpolated diagonals.
-            x = df[xcol].to_numpy()
-            logx = np.log10(x)
-            edges = 10 ** np.concatenate(
-                [[logx[0]], (logx[:-1] + logx[1:]) / 2, [logx[-1]]]
-            )
-            step_x = np.column_stack([edges[:-1], edges[1:]]).ravel()
-            ax.stackplot(
-                step_x,
-                *[
-                    np.repeat(df[f"J{st}"].to_numpy(), 2)
-                    for st in STRAIN_ORDER
-                ],
-                colors=[STRAIN_COLORS[st] for st in STRAIN_ORDER],
-                edgecolor="white",
-                linewidth=0.3,
-            )
-            ax.set_xscale("log")
-            ax.xaxis.set_minor_locator(mticker.NullLocator())
-            ax.set_xlim(df[xcol].min(), df[xcol].max())
-            ax.set_ylim(bottom=0)
-            ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
+            draw_strain_stack(ax, df, xcol)
             ax.set_xlabel(xlabel)
             ax.set_ylabel("Total\nPrevalence")
             sns.despine(fig=fig)
             fig.tight_layout()
-            handles = [
-                mpatches.Patch(
-                    facecolor=STRAIN_COLORS[st],
-                    edgecolor="white",
-                    label=f"{st} (hw{st.count('1')})",
-                )
-                for st in STRAIN_ORDER
-            ]
-            fig.legend(
-                handles=handles,
-                title="Strain",
-                loc="center left",
-                bbox_to_anchor=(1.0, 0.5),
-                frameon=False,
-                handlelength=1.4,
-                handletextpad=0.6,
-            )
+            add_strain_legend(fig)
         return fig
 
-    # Strain-level rows for the two held conditions.
+    def plot_strain_stack_ratesweep_panels(df, pathlib_stem):
+        # One stack-vs-rate panel per population size, sharing axes.
+        sizes = sorted(df["population size"].unique())
+        nrows = len(sizes)
+        figheight = 1.3 * nrows
+        with tp.teed(
+            plt.subplots,
+            nrows=nrows,
+            ncols=1,
+            sharex=True,
+            sharey=True,
+            squeeze=False,
+            figsize=(4.6, figheight),
+            teeplot_outattrs={"a": "strain-stack-ratesweep-by-popsize"},
+            teeplot_show=True,
+            teeplot_subdir=pathlib_stem,
+        ) as (fig, axes_grid):
+            axes = axes_grid.flatten()
+            for ax, size in zip(axes, sizes):
+                draw_strain_stack(
+                    ax, df[df["population size"] == size], "mutation rate"
+                )
+                ax.text(
+                    1.02,
+                    0.5,
+                    f"N = {format_population(size)}",
+                    transform=ax.transAxes,
+                    va="center",
+                    ha="left",
+                )
+            axes[0].set_xlim(
+                df["mutation rate"].min(), df["mutation rate"].max()
+            )
+            axes[0].set_ylim(0, 1.05 * stack_top(df))
+            fig.supylabel("Total Prevalence", fontsize="medium")
+            axes[-1].set_xlabel("Mutation Rate")
+            sns.despine(fig=fig)
+            fig.tight_layout(h_pad=0.4)
+            fig.subplots_adjust(right=0.8)
+            add_strain_legend(fig)
+        return fig
+
+    def plot_strain_stack_popsweep_panels(
+        df, rate_exponents, pathlib_stem, col_wrap=4
+    ):
+        # One stack-vs-population-size panel per mutation rate, wrapped
+        # into a grid; each population size contributes its grid point
+        # nearest to the panel's rate, if within 0.08 decades (as for
+        # the line-plot trellis).
+        log_rate = np.log10(df["mutation rate"])
+        panels = []
+        for exponent in rate_exponents:
+            distance = (log_rate - exponent).abs()
+            near = df[distance <= 0.08].assign(
+                distance=distance[distance <= 0.08],
+            )
+            nearest = near.loc[
+                near.groupby("population size")["distance"].idxmin()
+            ]
+            panels.append((exponent, nearest))
+        ncols = col_wrap
+        nrows = int(np.ceil(len(panels) / ncols))
+        with tp.teed(
+            plt.subplots,
+            nrows=nrows,
+            ncols=ncols,
+            sharex=True,
+            sharey=True,
+            squeeze=False,
+            figsize=(1.8 * ncols, 1.5 * nrows),
+            teeplot_outattrs={"a": "strain-stack-popsweep-by-mutation-rate"},
+            teeplot_show=True,
+            teeplot_subdir=pathlib_stem,
+        ) as (fig, axes_grid):
+            axes = axes_grid.flatten()
+            for ax, (exponent, panel_df) in zip(axes, panels):
+                draw_strain_stack(ax, panel_df, "population size")
+                ax.set_title(f"$\\mu = 10^{{{exponent:g}}}$")
+            for ax in axes[len(panels) :]:
+                ax.set_visible(False)
+            # Bottom panel of each column carries the x tick labels,
+            # including columns whose bottom cell is hidden.
+            for col in range(ncols):
+                last = max(i for i in range(col, len(panels), ncols))
+                axes[last].xaxis.set_tick_params(labelbottom=True)
+                axes[last].set_xlabel("Population Size")
+            sizes = df["population size"]
+            set_population_axis(axes[0], sizes)
+            axes[0].set_xlim(sizes.min(), sizes.max())
+            axes[0].set_ylim(0, 1.05 * stack_top(df))
+            for row in range(nrows):
+                axes[row * ncols].set_ylabel("Total\nPrevalence")
+            sns.despine(fig=fig)
+            # Reserve a right-hand margin for the legend.
+            fig.tight_layout(rect=(0, 0, 0.84, 1))
+            add_strain_legend(fig, x=0.85)
+        return fig
+
+    # Strain-level rows for the held conditions.
+    def held_rows(held_df):
+        out = wide_df.merge(
+            held_df[["threshold", "mutation rate"]].drop_duplicates(),
+            on=["threshold", "mutation rate"],
+        )
+        assert out["threshold"].is_unique
+        return out
+
     stack_ratesweep_df = wide_df[
         wide_df["population size"] == MID_POPULATION_SIZE
     ]
-    stack_popsweep_df = wide_df.merge(
-        popsweep_low_df[["threshold", "mutation rate"]].drop_duplicates(),
-        on=["threshold", "mutation rate"],
+    stack_popsweep_df = held_rows(popsweep_low_df)
+    stack_popsweep_mid_df = held_rows(popsweep_df)
+    return (
+        plot_strain_stack,
+        plot_strain_stack_popsweep_panels,
+        plot_strain_stack_ratesweep_panels,
+        stack_popsweep_df,
+        stack_popsweep_mid_df,
+        stack_ratesweep_df,
     )
-    assert stack_popsweep_df["threshold"].is_unique
-    return plot_strain_stack, stack_popsweep_df, stack_ratesweep_df
+
+
+@app.cell
+def render_stack_popsweep_mid(
+    MID_MUTATION_RATE,
+    pathlib,
+    plot_strain_stack,
+    stack_popsweep_mid_df,
+):
+    plot_strain_stack(
+        stack_popsweep_mid_df,
+        "population size",
+        "Population Size (1 / Threshold)",
+        {
+            "a": "strain-stack-popsweep",
+            "mutation-rate": f"{MID_MUTATION_RATE:.1e}",
+        },
+        pathlib.Path(__file__).stem,
+    )
+    return
+
+
+@app.cell
+def render_stack_popsweep(
+    LOW_MUTATION_RATE,
+    pathlib,
+    plot_strain_stack,
+    stack_popsweep_df,
+):
+    plot_strain_stack(
+        stack_popsweep_df,
+        "population size",
+        "Population Size (1 / Threshold)",
+        {
+            "a": "strain-stack-popsweep",
+            "mutation-rate": f"{LOW_MUTATION_RATE:.1e}",
+        },
+        pathlib.Path(__file__).stem,
+    )
+    return
+
+
+@app.cell
+def render_stack_popsweep_panels(
+    np,
+    pathlib,
+    plot_strain_stack_popsweep_panels,
+    wide_df,
+):
+    plot_strain_stack_popsweep_panels(
+        wide_df,
+        np.arange(-6, -0.75, 0.5),
+        pathlib.Path(__file__).stem,
+    )
+    return
 
 
 @app.cell
@@ -889,22 +1066,12 @@ def render_stack_ratesweep_small(np, pathlib, plot_strain_stack, wide_df):
 
 
 @app.cell
-def render_stack_popsweep(
-    LOW_MUTATION_RATE,
+def render_stack_ratesweep_panels(
     pathlib,
-    plot_strain_stack,
-    stack_popsweep_df,
+    plot_strain_stack_ratesweep_panels,
+    wide_df,
 ):
-    _fig = plot_strain_stack(
-        stack_popsweep_df,
-        "population size",
-        "Population Size (1 / Threshold)",
-        {
-            "a": "strain-stack-popsweep",
-            "mutation-rate": f"{LOW_MUTATION_RATE:.1e}",
-        },
-        pathlib.Path(__file__).stem,
-    )
+    plot_strain_stack_ratesweep_panels(wide_df, pathlib.Path(__file__).stem)
     return
 
 
