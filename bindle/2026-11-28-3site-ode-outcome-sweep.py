@@ -17,6 +17,7 @@ def import_pkg():
     import matplotlib.colors as mcolors
     import matplotlib.legend_handler as mlegend_handler
     import matplotlib.lines as mlines
+    import matplotlib.patches as mpatches
     import matplotlib.pyplot as plt
     import matplotlib.ticker as mticker
     import numpy as np
@@ -31,6 +32,7 @@ def import_pkg():
         mlegend_handler,
         mlines,
         mo,
+        mpatches,
         mticker,
         np,
         pd,
@@ -66,22 +68,39 @@ def delimit_data(mo):
     ## Data
 
     Final-state strain prevalences from the 3-site ODE model, swept
-    over mutation rate at six extinction thresholds.
+    over mutation rate at ten extinction thresholds.
     Each threshold is read here as an effective population size of
     `1 / threshold`.
     Each OSF file holds one threshold: column `x` is the mutation rate
-    (80 log-spaced values, ending at `1e-1`) and `J***(final)` columns
-    give the final prevalence of each 3-site strain (some files also
-    carry `TotI(final)`, which is not used).
+    and `J***(final)` columns give the final prevalence of each 3-site
+    strain (some files also carry `TotI(final)`, which is not used).
 
-    | OSF | file | threshold | population size |
-    |---|---|---|---|
-    | https://osf.io/tcdwr | `3site-thresh-5-11-25-26.csv` | `1e-5` | `1e5` |
-    | https://osf.io/rmwh7 | `3Site-Thresh-000005.csv` | `5e-6` | `2e5` |
-    | https://osf.io/yn9wf | `3site-Thresh-6-11-26-26.csv` | `1e-6` | `1e6` |
-    | https://osf.io/en685 | `3Site-Thresh=0000005.csv` | `5e-7` | `2e6` |
-    | https://osf.io/4suqe | `3site-Thresh-5--11-25-26.Csv` | `1e-7` (see note) | `1e7` |
-    | https://osf.io/xh2jb | `3site-Threshold-8-11-26-26.Csv` | `1e-8` | `1e8` |
+    | OSF | file | threshold | population size | mutation rates |
+    |---|---|---|---|---|
+    | https://osf.io/tcdwr | `3site-thresh-5-11-25-26.csv` | `1e-5` | `1e5` | `1e-6`–`1e-1` |
+    | https://osf.io/rmwh7 | `3Site-Thresh-000005.csv` | `5e-6` | `2e5` | `5e-6`–`1e-1` |
+    | https://osf.io/yn9wf | `3site-Thresh-6-11-26-26.csv` | `1e-6` | `1e6` | `1e-7`–`1e-1` |
+    | https://osf.io/en685 | `3Site-Thresh=0000005.csv` | `5e-7` | `2e6` | `1e-7`–`1e-1` |
+    | https://osf.io/4suqe | `3site-Thresh-5--11-25-26.Csv` | `1e-7` (see note) | `1e7` | `1e-7`–`1e-1` |
+    | https://osf.io/xh2jb | `3site-Threshold-8-11-26-26.Csv` | `1e-8` | `1e8` | `1e-8`–`1e-1` |
+    | https://osf.io/ckhv9 | `5Site-Thresh-9.csv` | `1e-9` | `1e9` | `1e-9`–`1e-1` |
+    | https://osf.io/4fqxe | `5Site-Thresh-10.txt` (tab-separated) | `1e-10` | `1e10` | `1e-11`–`1e-1` |
+    | https://osf.io/nkdhm | `5Site-Thresh-11.csv` | `1e-11` | `1e11` | `1e-12`–`1e-1` |
+    | https://osf.io/65c2e | `5Site-Thresh-12.csv` | `1e-12` | `1e12` | `1e-13`–`1e-1` |
+
+    Each file's mutation rates are 80 log-spaced values,
+    `np.logspace(start, -1, 80)`, written rounded to 8 decimals.
+    For grids reaching below `1e-8`, that rounding collapses the low end
+    to `0` and to repeated values, so the exact grid is rebuilt from the
+    start rate above (checked to round back to the file's values).
+
+    Site count is taken from the strain column names (`J` plus one
+    digit per site), not from file names, which can be wrong.
+    All ten files have the eight 3-site strains `J000`-`J111`, so the
+    `5Site-Thresh-*` files are 3-site runs despite their names; the
+    notebook asserts this on load.
+    Their founder-only equilibrium prevalence (`0.031314`) differs
+    slightly from the `3site` files' (`0.031307`).
 
     The `rmwh7` and `en685` file names give the threshold as a decimal
     with the leading point dropped (`000005` = `0.000005`,
@@ -89,13 +108,15 @@ def delimit_data(mo):
     Consistent with that reading, the mutation rate at which the founder
     strain `000` loses its majority roughly halves relative to the
     whole-decade threshold above each (`3.3e-5` -> `1.5e-5`,
-    `3.3e-6` -> `1.6e-6`).
+    `3.3e-6` -> `1.6e-6`), and drops tenfold per decade of threshold
+    across the `5Site` files (`3.2e-9`, `3.3e-10`, `3.4e-11`,
+    `3.3e-12`).
 
-    Note: the `4suqe` file name says threshold 5, but its contents
-    differ from `tcdwr` (threshold 5), and that same founder-loss rate
-    (~`3.4e-7`) sits about a decade below threshold 6's (~`3.3e-6`)
-    and a decade above threshold 8's (~`3.0e-8`).
-    It is treated here as threshold `1e-7`.
+    Note: the `4suqe` file name says threshold 5, but its contents are
+    identical to two separately shared `3site-Thresh-7` files
+    (`3site-Thresh-7-11-27-26.csv`, and a run with stop time 100,000,
+    `3site-Thresh-7-100000stoptime-11-26-26.csv`), so it is treated as
+    threshold `1e-7`.
 
     Strains are lumped by Hamming weight (number of mutated sites):
     `hw0` = `000`; `hw1` = `001`, `010`, `100`; `hw2` = `011`, `101`,
@@ -128,23 +149,42 @@ def def_fetch(pathlib, pd, requests):
 
 
 @app.cell
-def load_data(fetch_osf, pd):
-    THRESHOLD_SLUGS = {
-        1e-5: "tcdwr",
-        5e-6: "rmwh7",
-        1e-6: "yn9wf",
-        5e-7: "en685",
-        1e-7: "4suqe",
-        1e-8: "xh2jb",
+def load_data(fetch_osf, np, pd):
+    # threshold: (OSF slug, delimiter, log10 of the first mutation rate).
+    # Every file's mutation rates are np.logspace(start, -1, 80), written
+    # rounded to 8 decimals, which collapses the low end of grids reaching
+    # below 1e-8 to 0 and to repeats; rebuild the exact grid instead.
+    THRESHOLD_FILES = {
+        1e-5: ("tcdwr", ",", -6),
+        5e-6: ("rmwh7", ",", np.log10(5e-6)),
+        1e-6: ("yn9wf", ",", -7),
+        5e-7: ("en685", ",", -7),
+        1e-7: ("4suqe", ",", -7),
+        1e-8: ("xh2jb", ",", -8),
+        1e-9: ("ckhv9", ",", -9),
+        1e-10: ("4fqxe", "\t", -11),
+        1e-11: ("nkdhm", ",", -12),
+        1e-12: ("65c2e", ",", -13),
     }
     _dfs = []
-    for _threshold, _slug in THRESHOLD_SLUGS.items():
-        _df = fetch_osf(_slug)
+    for _threshold, (_slug, _sep, _start) in THRESHOLD_FILES.items():
+        _df = fetch_osf(_slug, sep=_sep)
+        _grid = np.logspace(_start, -1, len(_df))
+        assert np.array_equal(np.round(_grid, 8), _df["x"].to_numpy()), _slug
+        _df["x"] = _grid
+        # Site count comes from strain column names (J + one digit per
+        # site), not from file names, which can be wrong.
+        _strains = [col for col in _df.columns if col[:1] == "J"]
+        _site_counts = {len(col) - 1 for col in _strains}
+        assert len(_site_counts) == 1, (_slug, _site_counts)
+        _n_sites = _site_counts.pop()
+        assert len(_strains) == 2**_n_sites, (_slug, len(_strains))
+        # This notebook lumps 3-site strains; a 5-site file needs hw0-hw5.
+        assert _n_sites == 3, f"{_slug} has {_n_sites}-site strains"
+        _df["sites"] = _n_sites
         _df["threshold"] = _threshold
         _df["population size"] = round(1 / _threshold)
         _df["osf"] = _slug
-        # Mutation rates are rounded to 8 decimals in the source files, so
-        # adjacent low rates can collide; index rows to keep them distinct.
         _df["grid index"] = range(len(_df))
         _dfs.append(_df)
     wide_df = pd.concat(_dfs, ignore_index=True).rename(
@@ -203,8 +243,10 @@ def delimit_hold(mo):
       Because mutation-rate grids differ between files, each threshold
       uses its own grid point nearest to that midpoint (in log space);
       values actually used are listed below.
+      A second population-size sweep holds mutation rate at `1e-5`,
+      inside every file's sweep, the same way.
     - **Mutation-rate sweep** holds population size at `1e6`
-      (threshold `1e-6`), a middle value of the six, matching the
+      (threshold `1e-6`), matching the
       `POP_SIZE=1,000,000` used in the ABM sweeps.
     """)
     return
@@ -213,23 +255,36 @@ def delimit_hold(mo):
 @app.cell
 def pick_held(hw_df, np):
     MID_MUTATION_RATE = 10**-3.5
+    LOW_MUTATION_RATE = 10**-5
     MID_POPULATION_SIZE = 10**6
 
-    _rates = hw_df[["threshold", "mutation rate"]].drop_duplicates()
-    _rates["log distance"] = np.abs(
-        np.log10(_rates["mutation rate"]) - np.log10(MID_MUTATION_RATE),
-    )
-    held_rates = _rates.loc[
-        _rates.groupby("threshold")["log distance"].idxmin()
-    ].reset_index(drop=True)
+    def hold_mutation_rate(rate):
+        # Each threshold's grid point nearest (in log space) to rate.
+        rates = hw_df[["threshold", "mutation rate"]].drop_duplicates()
+        rates["log distance"] = np.abs(
+            np.log10(rates["mutation rate"]) - np.log10(rate),
+        )
+        held = rates.loc[
+            rates.groupby("threshold")["log distance"].idxmin()
+        ].reset_index(drop=True)
+        sweep = hw_df.merge(
+            held[["threshold", "mutation rate"]],
+            on=["threshold", "mutation rate"],
+        )
+        return held, sweep
 
-    popsweep_df = hw_df.merge(
-        held_rates[["threshold", "mutation rate"]],
-        on=["threshold", "mutation rate"],
-    )
+    held_rates, popsweep_df = hold_mutation_rate(MID_MUTATION_RATE)
+    held_low_rates, popsweep_low_df = hold_mutation_rate(LOW_MUTATION_RATE)
     ratesweep_df = hw_df[hw_df["population size"] == MID_POPULATION_SIZE]
-    held_rates
-    return MID_MUTATION_RATE, MID_POPULATION_SIZE, popsweep_df, ratesweep_df
+    held_rates, held_low_rates
+    return (
+        LOW_MUTATION_RATE,
+        MID_MUTATION_RATE,
+        MID_POPULATION_SIZE,
+        popsweep_df,
+        popsweep_low_df,
+        ratesweep_df,
+    )
 
 
 @app.cell(hide_code=True)
@@ -345,9 +400,16 @@ def def_plot(
         # off-decade sizes (e.g., 2 x 10^5) show as markers between ticks.
         lo, hi = np.log10(sizes.min()), np.log10(sizes.max())
         decades = 10.0 ** np.arange(np.ceil(lo), np.floor(hi) + 1)
+        # Label at most ~4 decades; tick the rest unlabeled.
+        step = int(np.ceil(len(decades) / 4))
         ax.xaxis.set_minor_locator(mticker.NullLocator())
         ax.set_xticks(decades)
-        ax.set_xticklabels([format_population(d) for d in decades])
+        ax.set_xticklabels(
+            [
+                format_population(d) if i % step == 0 else ""
+                for i, d in enumerate(decades)
+            ],
+        )
         ax.set_xlim(10 ** (lo - 0.25), 10 ** (hi + 0.25))
 
     def draw_prevalence(ax, df, xcol, legend, marker=None):
@@ -374,7 +436,8 @@ def def_plot(
             ax=ax,
         )
         ax.set_xscale("log")
-        ax.xaxis.set_major_locator(mticker.LogLocator(base=10, numticks=12))
+        # Few enough major ticks that labels stay legible over 13 decades.
+        ax.xaxis.set_major_locator(mticker.LogLocator(base=10, numticks=8))
         ax.xaxis.set_minor_locator(mticker.NullLocator())
         ax.set_ylim(bottom=0)
         ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
@@ -473,14 +536,15 @@ def def_plot(
         # One prevalence-vs-population-size panel per mutation rate,
         # wrapped into a grid sharing axes. Each population size
         # contributes its grid point nearest to the target rate, if one
-        # lies within 0.05 decades (about half the coarsest grid spacing).
+        # lies within 0.08 decades (about half the coarsest grid spacing,
+        # 12/79 ~ 0.15 decades for the 1e-13 to 1e-1 grid).
         log_rate = np.log10(df["mutation rate"])
         col_order = []
         panel_dfs = []
         for exponent in rate_exponents:
             distance = (log_rate - exponent).abs()
-            near = df[distance <= 0.05].assign(
-                distance=distance[distance <= 0.05],
+            near = df[distance <= 0.08].assign(
+                distance=distance[distance <= 0.08],
             )
             nearest = near.loc[
                 near.groupby(["population size", "hw"], observed=True)[
@@ -539,6 +603,7 @@ def def_plot(
         return g
 
     return (
+        PALETTE,
         plot_popsweep,
         plot_popsweep_panels,
         plot_ratesweep,
@@ -561,6 +626,27 @@ def render_popsweep(MID_MUTATION_RATE, pathlib, plot_popsweep, popsweep_df):
 
 
 @app.cell(hide_code=True)
+def delimit_popsweep_low(mo):
+    mo.md("""
+    Same sweep, holding mutation rate at `1e-5` instead.
+    """)
+    return
+
+
+@app.cell
+def render_popsweep_low(
+    LOW_MUTATION_RATE,
+    pathlib,
+    plot_popsweep,
+    popsweep_low_df,
+):
+    plot_popsweep(
+        popsweep_low_df, LOW_MUTATION_RATE, pathlib.Path(__file__).stem
+    )
+    return
+
+
+@app.cell(hide_code=True)
 def delimit_popsweep_panels(mo):
     mo.md("""
     ### Supplementary: Population-Size Sweep at Every Mutation Rate
@@ -572,7 +658,8 @@ def delimit_popsweep_panels(mo):
     Population size `2e5` (threshold `5e-6`) was swept only from
     `5e-6` up, so it is absent from the `1e-6` and `10^-5.5` panels.
     Each population size uses its grid point nearest to the panel's
-    rate, if within 0.05 decades.
+    rate, if within 0.08 decades (about half the coarsest grid's
+    spacing).
     """)
     return
 
@@ -621,6 +708,170 @@ def delimit_panels(mo):
 @app.cell
 def render_panels(hw_df, pathlib, plot_ratesweep_panels):
     plot_ratesweep_panels(hw_df, pathlib.Path(__file__).stem)
+    return
+
+
+@app.cell(hide_code=True)
+def delimit_stack(mo):
+    mo.md("""
+    ## Per-Strain Stackplots
+
+    The two single sweeps above (mutation rate at population size
+    `1e6`; population size at mutation rate `1e-5`), redrawn as
+    stacked areas of each strain's final prevalence, so the stack's top
+    is total prevalence.
+    Strains within a Hamming-weight class share that class's hue in
+    different shades, and complementary strains (e.g., `001` and `110`)
+    take the same shade: `001`/`110` darkest, `010`/`101` mid,
+    `100`/`011` lightest.
+    """)
+    return
+
+
+@app.cell
+def def_stackplot(
+    HW_ORDER,
+    MID_POPULATION_SIZE,
+    PALETTE,
+    mcolors,
+    mpatches,
+    mticker,
+    np,
+    plt,
+    popsweep_low_df,
+    sns,
+    tp,
+    wide_df,
+):
+    def complement(strain):
+        return strain.translate(str.maketrans("01", "10"))
+
+    def canonical(strain):
+        # The lower-weight member of a strain's complement pair (000 for
+        # 000/111, 001 for 001/110, ...), so complements sort and shade
+        # alike: 001 & 110 darkest, 010 & 101 mid, 100 & 011 lightest.
+        n_ones = strain.count("1")
+        return strain if 2 * n_ones <= len(strain) else complement(strain)
+
+    STRAIN_ORDER = sorted(
+        (col[1:] for col in wide_df.columns if col[:1] == "J"),
+        key=lambda st: (st.count("1"), canonical(st)),
+    )
+
+    def shades(color, n):
+        # n shades of color, from darkened to lightened, by mixing
+        # toward black or white.
+        rgb = np.array(mcolors.to_rgb(color))
+        if n == 1:
+            return [tuple(rgb)]
+        out = []
+        for t in np.linspace(-0.18, 0.22, n):
+            target = np.zeros(3) if t < 0 else np.ones(3)
+            out.append(tuple(rgb + abs(t) * (target - rgb)))
+        return out
+
+    STRAIN_COLORS = {}
+    for _hw in HW_ORDER:
+        _members = [st for st in STRAIN_ORDER if f"hw{st.count('1')}" == _hw]
+        STRAIN_COLORS.update(
+            zip(_members, shades(PALETTE[_hw], len(_members)))
+        )
+
+    def plot_strain_stack(df, xcol, xlabel, outattrs, pathlib_stem):
+        df = df.sort_values([xcol, "grid index"], kind="stable")
+        figheight = 2.2
+        with tp.teed(
+            plt.subplots,
+            figsize=(4.6, figheight),
+            teeplot_outattrs=outattrs,
+            teeplot_show=True,
+            teeplot_subdir=pathlib_stem,
+        ) as (fig, ax):
+            ax.stackplot(
+                df[xcol].to_numpy(),
+                *[df[f"J{st}"].to_numpy() for st in STRAIN_ORDER],
+                colors=[STRAIN_COLORS[st] for st in STRAIN_ORDER],
+                edgecolor="white",
+                linewidth=0.3,
+            )
+            ax.set_xscale("log")
+            ax.xaxis.set_minor_locator(mticker.NullLocator())
+            ax.set_xlim(df[xcol].min(), df[xcol].max())
+            ax.set_ylim(bottom=0)
+            ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
+            ax.set_xlabel(xlabel)
+            ax.set_ylabel("Total\nPrevalence")
+            sns.despine(fig=fig)
+            fig.tight_layout()
+            handles = [
+                mpatches.Patch(
+                    facecolor=STRAIN_COLORS[st],
+                    edgecolor="white",
+                    label=f"{st} (hw{st.count('1')})",
+                )
+                for st in STRAIN_ORDER
+            ]
+            fig.legend(
+                handles=handles,
+                title="Strain",
+                loc="center left",
+                bbox_to_anchor=(1.0, 0.5),
+                frameon=False,
+                handlelength=1.4,
+                handletextpad=0.6,
+            )
+        return fig
+
+    # Strain-level rows for the two held conditions.
+    stack_ratesweep_df = wide_df[
+        wide_df["population size"] == MID_POPULATION_SIZE
+    ]
+    stack_popsweep_df = wide_df.merge(
+        popsweep_low_df[["threshold", "mutation rate"]].drop_duplicates(),
+        on=["threshold", "mutation rate"],
+    )
+    assert stack_popsweep_df["threshold"].is_unique
+    return plot_strain_stack, stack_popsweep_df, stack_ratesweep_df
+
+
+@app.cell
+def render_stack_ratesweep(
+    MID_POPULATION_SIZE,
+    np,
+    pathlib,
+    plot_strain_stack,
+    stack_ratesweep_df,
+):
+    plot_strain_stack(
+        stack_ratesweep_df,
+        "mutation rate",
+        "Mutation Rate",
+        {
+            "a": "strain-stack-ratesweep",
+            "population-size": f"1e{int(np.log10(MID_POPULATION_SIZE))}",
+        },
+        pathlib.Path(__file__).stem,
+    )
+    return
+
+
+@app.cell
+def render_stack_popsweep(
+    LOW_MUTATION_RATE,
+    pathlib,
+    plot_strain_stack,
+    stack_popsweep_df,
+):
+    _fig = plot_strain_stack(
+        stack_popsweep_df,
+        "population size",
+        "Population Size (1 / Threshold)",
+        {
+            "a": "strain-stack-popsweep",
+            "mutation-rate": f"{LOW_MUTATION_RATE:.1e}",
+        },
+        pathlib.Path(__file__).stem,
+    )
     return
 
 
