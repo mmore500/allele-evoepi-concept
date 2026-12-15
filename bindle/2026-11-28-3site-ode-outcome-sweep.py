@@ -92,10 +92,11 @@ def delimit_data(mo):
     to `0` and to repeated values, so the exact grid is rebuilt from the
     start rate above (checked to round back to the file's values).
 
-    The `5Site-Thresh-*` files are 3-site runs despite their names
-    (confirmed by the data's author), with the same eight strain columns.
+    The `5Site-Thresh-*` files, despite their names, carry the same
+    eight 3-site strain columns.
     Their founder-only equilibrium prevalence (`0.031314`) differs
-    slightly from the `3site` files' (`0.031307`).
+    slightly from the `3site` files' (`0.031307`), so they may come from
+    a slightly different model configuration.
 
     The `rmwh7` and `en685` file names give the threshold as a decimal
     with the leading point dropped (`000005` = `0.000005`,
