@@ -66,22 +66,37 @@ def delimit_data(mo):
     ## Data
 
     Final-state strain prevalences from the 3-site ODE model, swept
-    over mutation rate at six extinction thresholds.
+    over mutation rate at ten extinction thresholds.
     Each threshold is read here as an effective population size of
     `1 / threshold`.
     Each OSF file holds one threshold: column `x` is the mutation rate
-    (80 log-spaced values, ending at `1e-1`) and `J***(final)` columns
-    give the final prevalence of each 3-site strain (some files also
-    carry `TotI(final)`, which is not used).
+    and `J***(final)` columns give the final prevalence of each 3-site
+    strain (some files also carry `TotI(final)`, which is not used).
 
-    | OSF | file | threshold | population size |
-    |---|---|---|---|
-    | https://osf.io/tcdwr | `3site-thresh-5-11-25-26.csv` | `1e-5` | `1e5` |
-    | https://osf.io/rmwh7 | `3Site-Thresh-000005.csv` | `5e-6` | `2e5` |
-    | https://osf.io/yn9wf | `3site-Thresh-6-11-26-26.csv` | `1e-6` | `1e6` |
-    | https://osf.io/en685 | `3Site-Thresh=0000005.csv` | `5e-7` | `2e6` |
-    | https://osf.io/4suqe | `3site-Thresh-5--11-25-26.Csv` | `1e-7` (see note) | `1e7` |
-    | https://osf.io/xh2jb | `3site-Threshold-8-11-26-26.Csv` | `1e-8` | `1e8` |
+    | OSF | file | threshold | population size | mutation rates |
+    |---|---|---|---|---|
+    | https://osf.io/tcdwr | `3site-thresh-5-11-25-26.csv` | `1e-5` | `1e5` | `1e-6`–`1e-1` |
+    | https://osf.io/rmwh7 | `3Site-Thresh-000005.csv` | `5e-6` | `2e5` | `5e-6`–`1e-1` |
+    | https://osf.io/yn9wf | `3site-Thresh-6-11-26-26.csv` | `1e-6` | `1e6` | `1e-7`–`1e-1` |
+    | https://osf.io/en685 | `3Site-Thresh=0000005.csv` | `5e-7` | `2e6` | `1e-7`–`1e-1` |
+    | https://osf.io/4suqe | `3site-Thresh-5--11-25-26.Csv` | `1e-7` (see note) | `1e7` | `1e-7`–`1e-1` |
+    | https://osf.io/xh2jb | `3site-Threshold-8-11-26-26.Csv` | `1e-8` | `1e8` | `1e-8`–`1e-1` |
+    | https://osf.io/ckhv9 | `5Site-Thresh-9.csv` | `1e-9` | `1e9` | `1e-9`–`1e-1` |
+    | https://osf.io/4fqxe | `5Site-Thresh-10.txt` (tab-separated) | `1e-10` | `1e10` | `1e-11`–`1e-1` |
+    | https://osf.io/nkdhm | `5Site-Thresh-11.csv` | `1e-11` | `1e11` | `1e-12`–`1e-1` |
+    | https://osf.io/65c2e | `5Site-Thresh-12.csv` | `1e-12` | `1e12` | `1e-13`–`1e-1` |
+
+    Each file's mutation rates are 80 log-spaced values,
+    `np.logspace(start, -1, 80)`, written rounded to 8 decimals.
+    For grids reaching below `1e-8`, that rounding collapses the low end
+    to `0` and to repeated values, so the exact grid is rebuilt from the
+    start rate above (checked to round back to the file's values).
+
+    The `5Site-Thresh-*` files, despite their names, carry the same
+    eight 3-site strain columns.
+    Their founder-only equilibrium prevalence (`0.031314`) differs
+    slightly from the `3site` files' (`0.031307`), so they may come from
+    a slightly different model configuration.
 
     The `rmwh7` and `en685` file names give the threshold as a decimal
     with the leading point dropped (`000005` = `0.000005`,
@@ -89,13 +104,15 @@ def delimit_data(mo):
     Consistent with that reading, the mutation rate at which the founder
     strain `000` loses its majority roughly halves relative to the
     whole-decade threshold above each (`3.3e-5` -> `1.5e-5`,
-    `3.3e-6` -> `1.6e-6`).
+    `3.3e-6` -> `1.6e-6`), and drops tenfold per decade of threshold
+    across the `5Site` files (`3.2e-9`, `3.3e-10`, `3.4e-11`,
+    `3.3e-12`).
 
-    Note: the `4suqe` file name says threshold 5, but its contents
-    differ from `tcdwr` (threshold 5), and that same founder-loss rate
-    (~`3.4e-7`) sits about a decade below threshold 6's (~`3.3e-6`)
-    and a decade above threshold 8's (~`3.0e-8`).
-    It is treated here as threshold `1e-7`.
+    Note: the `4suqe` file name says threshold 5, but its contents are
+    identical to two separately shared `3site-Thresh-7` files
+    (`3site-Thresh-7-11-27-26.csv`, and a run with stop time 100,000,
+    `3site-Thresh-7-100000stoptime-11-26-26.csv`), so it is treated as
+    threshold `1e-7`.
 
     Strains are lumped by Hamming weight (number of mutated sites):
     `hw0` = `000`; `hw1` = `001`, `010`, `100`; `hw2` = `011`, `101`,
@@ -128,23 +145,32 @@ def def_fetch(pathlib, pd, requests):
 
 
 @app.cell
-def load_data(fetch_osf, pd):
-    THRESHOLD_SLUGS = {
-        1e-5: "tcdwr",
-        5e-6: "rmwh7",
-        1e-6: "yn9wf",
-        5e-7: "en685",
-        1e-7: "4suqe",
-        1e-8: "xh2jb",
+def load_data(fetch_osf, np, pd):
+    # threshold: (OSF slug, delimiter, log10 of the first mutation rate).
+    # Every file's mutation rates are np.logspace(start, -1, 80), written
+    # rounded to 8 decimals, which collapses the low end of grids reaching
+    # below 1e-8 to 0 and to repeats; rebuild the exact grid instead.
+    THRESHOLD_FILES = {
+        1e-5: ("tcdwr", ",", -6),
+        5e-6: ("rmwh7", ",", np.log10(5e-6)),
+        1e-6: ("yn9wf", ",", -7),
+        5e-7: ("en685", ",", -7),
+        1e-7: ("4suqe", ",", -7),
+        1e-8: ("xh2jb", ",", -8),
+        1e-9: ("ckhv9", ",", -9),
+        1e-10: ("4fqxe", "\t", -11),
+        1e-11: ("nkdhm", ",", -12),
+        1e-12: ("65c2e", ",", -13),
     }
     _dfs = []
-    for _threshold, _slug in THRESHOLD_SLUGS.items():
-        _df = fetch_osf(_slug)
+    for _threshold, (_slug, _sep, _start) in THRESHOLD_FILES.items():
+        _df = fetch_osf(_slug, sep=_sep)
+        _grid = np.logspace(_start, -1, len(_df))
+        assert np.array_equal(np.round(_grid, 8), _df["x"].to_numpy()), _slug
+        _df["x"] = _grid
         _df["threshold"] = _threshold
         _df["population size"] = round(1 / _threshold)
         _df["osf"] = _slug
-        # Mutation rates are rounded to 8 decimals in the source files, so
-        # adjacent low rates can collide; index rows to keep them distinct.
         _df["grid index"] = range(len(_df))
         _dfs.append(_df)
     wide_df = pd.concat(_dfs, ignore_index=True).rename(
@@ -204,7 +230,7 @@ def delimit_hold(mo):
       uses its own grid point nearest to that midpoint (in log space);
       values actually used are listed below.
     - **Mutation-rate sweep** holds population size at `1e6`
-      (threshold `1e-6`), a middle value of the six, matching the
+      (threshold `1e-6`), matching the
       `POP_SIZE=1,000,000` used in the ABM sweeps.
     """)
     return
@@ -345,9 +371,16 @@ def def_plot(
         # off-decade sizes (e.g., 2 x 10^5) show as markers between ticks.
         lo, hi = np.log10(sizes.min()), np.log10(sizes.max())
         decades = 10.0 ** np.arange(np.ceil(lo), np.floor(hi) + 1)
+        # Label at most ~4 decades; tick the rest unlabeled.
+        step = int(np.ceil(len(decades) / 4))
         ax.xaxis.set_minor_locator(mticker.NullLocator())
         ax.set_xticks(decades)
-        ax.set_xticklabels([format_population(d) for d in decades])
+        ax.set_xticklabels(
+            [
+                format_population(d) if i % step == 0 else ""
+                for i, d in enumerate(decades)
+            ],
+        )
         ax.set_xlim(10 ** (lo - 0.25), 10 ** (hi + 0.25))
 
     def draw_prevalence(ax, df, xcol, legend, marker=None):
@@ -374,7 +407,8 @@ def def_plot(
             ax=ax,
         )
         ax.set_xscale("log")
-        ax.xaxis.set_major_locator(mticker.LogLocator(base=10, numticks=12))
+        # Few enough major ticks that labels stay legible over 13 decades.
+        ax.xaxis.set_major_locator(mticker.LogLocator(base=10, numticks=8))
         ax.xaxis.set_minor_locator(mticker.NullLocator())
         ax.set_ylim(bottom=0)
         ax.yaxis.set_major_locator(mticker.MaxNLocator(nbins=3))
@@ -473,14 +507,15 @@ def def_plot(
         # One prevalence-vs-population-size panel per mutation rate,
         # wrapped into a grid sharing axes. Each population size
         # contributes its grid point nearest to the target rate, if one
-        # lies within 0.05 decades (about half the coarsest grid spacing).
+        # lies within 0.08 decades (about half the coarsest grid spacing,
+        # 12/79 ~ 0.15 decades for the 1e-13 to 1e-1 grid).
         log_rate = np.log10(df["mutation rate"])
         col_order = []
         panel_dfs = []
         for exponent in rate_exponents:
             distance = (log_rate - exponent).abs()
-            near = df[distance <= 0.05].assign(
-                distance=distance[distance <= 0.05],
+            near = df[distance <= 0.08].assign(
+                distance=distance[distance <= 0.08],
             )
             nearest = near.loc[
                 near.groupby(["population size", "hw"], observed=True)[
@@ -572,7 +607,8 @@ def delimit_popsweep_panels(mo):
     Population size `2e5` (threshold `5e-6`) was swept only from
     `5e-6` up, so it is absent from the `1e-6` and `10^-5.5` panels.
     Each population size uses its grid point nearest to the panel's
-    rate, if within 0.05 decades.
+    rate, if within 0.08 decades (about half the coarsest grid's
+    spacing).
     """)
     return
 
