@@ -17,12 +17,13 @@ def import_pkg():
     import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
+    import requests
     from scipy import stats as sps
     import seaborn as sns
     from teeplot import teeplot as tp
     from watermark import watermark
 
-    return mo, np, pd, plt, sns, sps, tp, watermark
+    return mo, np, pd, plt, requests, sns, sps, tp, watermark
 
 
 @app.cell(hide_code=True)
@@ -55,8 +56,11 @@ def delimit_data(mo):
     `bindle/2026-06-17-3site-mutation-sweep.py`. Load the per-replicate
     Hamming-weight **end-state** table produced by the 2-site
     mutation-rate sweep slurm job
-    (`slurm/2026-06-17/2026-06-17-2site-mutation-sweep.sh`, driven by
-    notebook `bindle/2026-05-20-founder.py`). The sweep fixes `N_SITES=2`
+    (`slurm/2026-06-18/2026-06-18-2site-mutation-sweep.sh`, driven by
+    notebook `bindle/2026-05-20-founder.py`), cached as a parquet on
+    OSF. This is the **filled** table (collated 2026-12-25): the 8
+    replicates missing from the original collation were rerun with the
+    same seeds and merged in, so every condition is complete. The sweep fixes `N_SITES=2`
     (genomes `00, 01, 10, 11`, Hamming weights `0 .. 2`) and steps
     `MUTATION_RATE` across all 17 conditions spanning `1e-9` to `1e-1`
     (~2 points per decade) at 200 replicates each, 5000 steps per
@@ -64,28 +68,40 @@ def delimit_data(mo):
 
     The `hw-final` frame --- one row per `(replicate_uid, hw)` at the
     final simulation step recording the per-Hamming-weight number of
-    cases (`n_cases`), alongside the swept `mutation_rate` --- is read
-    from the **committed local parquet** under
-    `bindle/data/2026-06-18-2site-mutation-sweep/` (checked into the repo
-    during an OSF outage), so this notebook needs no network access.
+    cases (`n_cases`), alongside the swept `mutation_rate` --- is
+    downloaded with `requests` and cached at `/tmp/<slug>` so re-runs hit
+    the local copy.
     """
     )
     return
 
 
 @app.cell
-def load_data(pathlib, pd):
-    # Read the committed local hw-final parquet (checked into the repo
-    # under bindle/data/<job>/ during an OSF outage) --- no network.
-    _job = "2026-06-18-2site-mutation-sweep"
-    _path = (
-        pathlib.Path(__file__).parent
-        / "data"
-        / _job
-        / f"a=hw-final+date=2026-06-18+job={_job}+ext=.pqt"
+def configure_args(mo):
+    # CLI args. Defaults pull the 2-site mutation-sweep hw parquet that
+    # backs this notebook (OSF https://osf.io/kvzy5).
+    _args = mo.cli_args()
+    OSF_SLUG = str(_args.get("osf-slug") or "kvzy5")
+    OSF_URL = str(
+        _args.get("osf-url") or f"https://osf.io/{OSF_SLUG}/download",
     )
-    print(f"loading {_path.name}")
-    hw_df = pd.read_parquet(_path)
+    print(f"args: OSF_SLUG={OSF_SLUG} OSF_URL={OSF_URL}")
+    return OSF_SLUG, OSF_URL
+
+
+@app.cell
+def download_data(OSF_SLUG, OSF_URL, pathlib, pd, requests):
+    cache_path = pathlib.Path("/tmp") / OSF_SLUG
+    if not cache_path.exists():
+        print(f"downloading {OSF_URL} -> {cache_path}")
+        resp = requests.get(OSF_URL, allow_redirects=True, timeout=120)
+        resp.raise_for_status()
+        cache_path.write_bytes(resp.content)
+    else:
+        print(f"reusing cached {cache_path}")
+    print(f"size: {cache_path.stat().st_size} bytes")
+
+    hw_df = pd.read_parquet(cache_path)
     print(f"loaded hw dataframe: {hw_df.shape}")
     print(
         "mutation_rate x replicate counts:\n"
