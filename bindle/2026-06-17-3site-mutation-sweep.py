@@ -55,7 +55,9 @@ def delimit_data(mo):
     the 3-site mutation-rate sweep slurm job
     (`slurm/2026-06-17/2026-06-17-3site-mutation-sweep.sh`, driven by
     notebook `bindle/2026-05-20-founder.py`), cached as a parquet on
-    OSF. The sweep fixes `N_SITES=3` and steps `MUTATION_RATE` across a
+    OSF. This is the **filled** table (collated 2026-12-25): the 18
+    replicates missing from the original collation were rerun with the
+    same seeds and merged in, so every condition is complete. The sweep fixes `N_SITES=3` and steps `MUTATION_RATE` across a
     geometric grid of 17 conditions spanning `1e-9` to `1e-1` (~2 points
     per decade) at 200 replicates each, 5000 steps per replicate,
     POP_SIZE=1_000_000, on CPU (engine=numpy). The dataframe has one row
@@ -73,9 +75,9 @@ def delimit_data(mo):
 @app.cell
 def configure_args(mo):
     # CLI args. Defaults pull the 3-site mutation-sweep hw parquet that
-    # backs this notebook (OSF https://osf.io/8eqw3).
+    # backs this notebook (OSF https://osf.io/bfmxw).
     _args = mo.cli_args()
-    OSF_SLUG = str(_args.get("osf-slug") or "8eqw3")
+    OSF_SLUG = str(_args.get("osf-slug") or "bfmxw")
     OSF_URL = str(
         _args.get("osf-url") or f"https://osf.io/{OSF_SLUG}/download",
     )
