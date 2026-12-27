@@ -18,11 +18,12 @@ def import_pkg():
     import matplotlib.pyplot as plt
     import numpy as np
     import pandas as pd
+    import requests
     import seaborn as sns
     from teeplot import teeplot as tp
     from watermark import watermark
 
-    return mlines, mo, np, pd, plt, sns, tp, watermark
+    return mlines, mo, np, pd, plt, requests, sns, tp, watermark
 
 
 @app.cell(hide_code=True)
@@ -60,12 +61,11 @@ def delimit_data(mo):
     `1e-1` (~2 points per decade), 5000 steps per replicate,
     POP_SIZE=1_000_000, on CPU (engine=numpy).
 
-    The data are read from the **committed local parquets** under
-    `bindle/data/2026-06-18-2site-mutation-sweep/` (checked into the repo
-    during an OSF outage), so this notebook is fully self-contained and
-    needs no network access. Two long-form frames back the trellis and
-    one backs the end-state statistics, all keyed by `replicate_uid` and
-    `Step`:
+    Two long-form frames back the trellis, read from the **committed
+    local parquets** under `bindle/data/2026-06-18-2site-mutation-sweep/`,
+    and one backs the end-state statistics, downloaded from OSF with
+    `requests` and cached at `/tmp/<slug>`. All are keyed by
+    `replicate_uid` and `Step`:
 
     - **strain-samples**: per-genome prevalence **trajectory** (one row
       per `(replicate_uid, Step, strain)`), 3 replicates per rate ---
@@ -73,12 +73,15 @@ def delimit_data(mo):
     - **hw-samples**: per-Hamming-weight band prevalence **trajectory**
       (one row per `(replicate_uid, Step, hw)`) --- backs the trellis
       dashed lines.
-    - **strain-final**: per-genome **end state** only (final step, ~200
-      replicates per rate) --- backs the end-state complement-absence
-      statistics.
+    - **strain-final** (`5uawt`): per-genome **end state** only (final
+      step, 200 replicates per rate) --- backs the end-state
+      complement-absence statistics. This is the **filled** table
+      (collated 2026-12-25), with the 8 replicates missing from the
+      original collation rerun and merged in.
 
-    (The sibling `hw-final` / `traj-samples` parquets in the same
-    directory are not needed for these plots.)
+    (The sibling `hw-final` / `strain-final` / `traj-samples` parquets in
+    the same directory are not used here; its `strain-final` predates the
+    fill and lacks those 8 replicates.)
     """
     )
     return
@@ -86,8 +89,8 @@ def delimit_data(mo):
 
 @app.cell
 def def_loader(pathlib, pd):
-    # Read the committed local 2-site sweep parquets (checked into the
-    # repo under bindle/data/<job>/ during an OSF outage) --- no network.
+    # Read the committed local 2-site sweep trajectory samples (checked
+    # into the repo under bindle/data/<job>/) --- no network.
     _DATA_DIR = (
         pathlib.Path(__file__).parent
         / "data"
@@ -121,10 +124,22 @@ def download_data(load_local):
 
 
 @app.cell
-def download_strain_final(load_local):
-    # strain-final = per-genome END-STATE (final step only) with ~200
-    # replicates per mutation rate --- backs the complement statistics.
-    strain_final_df = load_local("strain-final")
+def download_strain_final(pathlib, pd, requests):
+    # strain-final (5uawt) = per-genome END-STATE (final step only) with
+    # 200 replicates per mutation rate --- backs the complement
+    # statistics.
+    _slug = "5uawt"
+    _cache_path = pathlib.Path("/tmp") / _slug
+    _url = f"https://osf.io/{_slug}/download"
+    if not _cache_path.exists():
+        print(f"downloading {_url} -> {_cache_path}")
+        _resp = requests.get(_url, allow_redirects=True, timeout=240)
+        _resp.raise_for_status()
+        _cache_path.write_bytes(_resp.content)
+    else:
+        print(f"reusing cached {_cache_path}")
+    print(f"size: {_cache_path.stat().st_size} bytes")
+    strain_final_df = pd.read_parquet(_cache_path)
     print(f"loaded strain-final dataframe: {strain_final_df.shape}")
     print(
         "mutation_rate x replicate counts (strain-final):\n"
@@ -415,7 +430,7 @@ def delimit_complement(mo):
     ## End-State Dominant-Strain Complement Absence
 
     Using the higher-replicate **`strain-final`** end-state snapshot
-    (~200 replicates per rate), for each replicate identify the
+    (200 replicates per rate), for each replicate identify the
     **dominant strain** (the genome with the most cases). Its **bitwise
     complement** is the genome with every allele flipped (`strain ^
     (2**N_SITES - 1)`) --- e.g. the complement of the founder `00` is

@@ -73,10 +73,12 @@ def delimit_data(mo):
       Hamming-weight band (`hw` in `0 .. N_SITES`), aggregating the
       per-genome counts into the per-weight prevalence `count`. Each
       band equals the sum of its same-weight strains.
-    - **strain-final** (`nmzrj`): the per-genome **end state** only (the
-      final step, `~200` replicates per rate --- many more than the
+    - **strain-final** (`cjbpw`): the per-genome **end state** only (the
+      final step, 200 replicates per rate --- many more than the
       handful retained in the trajectory frames), used for the
-      end-state complement-absence statistics at the bottom.
+      end-state complement-absence statistics at the bottom. This is the
+      **filled** table (collated 2026-12-25), with the 18 replicates
+      missing from the original collation rerun and merged in.
 
     This is a **visualization notebook** (no CLI arguments): the OSF
     slugs are hard-coded below and downloaded with `requests`, cached at
@@ -128,10 +130,10 @@ def download_data(fetch_osf):
 
 @app.cell
 def download_strain_final(fetch_osf):
-    # strain-final (nmzrj) = per-genome END-STATE (final step only) with
-    # ~200 replicates per mutation rate --- backs the end-state
+    # strain-final (cjbpw) = per-genome END-STATE (final step only) with
+    # 200 replicates per mutation rate --- backs the end-state
     # complement-absence statistics.
-    strain_final_df = fetch_osf("nmzrj")
+    strain_final_df = fetch_osf("cjbpw")
     print(f"loaded strain-final dataframe: {strain_final_df.shape}")
     print(
         "mutation_rate x replicate counts (strain-final):\n"
@@ -437,7 +439,7 @@ def delimit_complement(mo):
     ## End-State Dominant-Strain Complement Absence
 
     Using the higher-replicate **`strain-final`** end-state snapshot
-    (`~200` replicates per rate), for each replicate identify the
+    (200 replicates per rate), for each replicate identify the
     **dominant strain** (the genome with the most cases). Its **bitwise
     complement** is the genome with every allele flipped (`strain ^
     (2**N_SITES - 1)`) --- e.g. the complement of the founder `000` is
